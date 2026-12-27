@@ -117,7 +117,47 @@ impl Mudi {
         new_due_at: u64,
         max_payoff: i128,
     ) -> Result<u64, Error> {
-        todo!()
+        check_terms(&env, &new_lender, &borrower, new_rate_bps, new_due_at)?;
+        new_lender.require_auth();
+        borrower.require_auth();
+
+        let mut old = active_loan(&env, loan_id, &borrower)?;
+        if old.lender == new_lender {
+            return Err(Error::SameLender);
+        }
+        let payoff = old.balance()?;
+        if payoff > max_payoff {
+            return Err(Error::PayoffExceedsMax);
+        }
+
+        old.outstanding = 0;
+        old.accrued_interest = 0;
+        old.status = LoanStatus::Refinanced;
+        storage::save_loan(&env, loan_id, &old);
+        let new = new_loan(
+            &env,
+            &new_lender,
+            &borrower,
+            payoff,
+            new_rate_bps,
+            new_due_at,
+            Some(loan_id),
+        );
+        let new_loan_id = storage::add_loan(&env, &new)?;
+        pay(&env, &new_lender, &old.lender, payoff);
+
+        LoanRefinanced {
+            previous_loan_id: loan_id,
+            loan_id: new_loan_id,
+            previous_lender: old.lender,
+            lender: new_lender,
+            borrower,
+            payoff,
+            rate_bps: new_rate_bps,
+            due_at: new_due_at,
+        }
+        .publish(&env);
+        Ok(new_loan_id)
     }
 
     /// The loan as last written. Interest since then shows in `payoff_amount`.
