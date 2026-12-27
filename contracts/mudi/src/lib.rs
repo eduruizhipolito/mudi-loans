@@ -1,8 +1,8 @@
 #![no_std]
-#![allow(unused_variables)]
 
 mod errors;
 mod events;
+mod interest;
 mod storage;
 #[cfg(test)]
 mod test;
@@ -12,7 +12,9 @@ pub use errors::Error;
 pub use events::{LoanOpened, LoanRefinanced, LoanRepaid, PaymentMade};
 pub use types::{Loan, LoanStatus};
 
-use soroban_sdk::{contract, contractimpl, Address, Env};
+use soroban_sdk::{contract, contractimpl, panic_with_error, token::TokenClient, Address, Env};
+
+const MAX_RATE_BPS: u32 = 5_000;
 
 #[contract]
 pub struct Mudi;
@@ -21,7 +23,10 @@ pub struct Mudi;
 impl Mudi {
     /// Sets the asset every loan uses and the length of one interest period.
     pub fn __constructor(env: Env, token: Address, period_seconds: u64) {
-        todo!()
+        if period_seconds == 0 {
+            panic_with_error!(&env, Error::InvalidPeriod);
+        }
+        storage::initialize(&env, &token, period_seconds);
     }
 
     /// Moves `principal` from the lender to the borrower and opens a loan.
@@ -36,17 +41,69 @@ impl Mudi {
         rate_bps: u32,
         due_at: u64,
     ) -> Result<u64, Error> {
-        todo!()
+        if principal <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        check_terms(&env, &lender, &borrower, rate_bps, due_at)?;
+        lender.require_auth();
+        borrower.require_auth();
+
+        let loan = new_loan(&env, &lender, &borrower, principal, rate_bps, due_at, None);
+        let loan_id = storage::add_loan(&env, &loan)?;
+        pay(&env, &lender, &borrower, principal);
+
+        LoanOpened {
+            loan_id,
+            lender,
+            borrower,
+            principal,
+            rate_bps,
+            due_at,
+        }
+        .publish(&env);
+        Ok(loan_id)
     }
 
     /// Pays the lender, interest first. Returns the balance left.
     pub fn repay(env: Env, borrower: Address, loan_id: u64, amount: i128) -> Result<i128, Error> {
-        todo!()
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        borrower.require_auth();
+
+        let mut loan = active_loan(&env, loan_id, &borrower)?;
+        let balance = loan.balance()?;
+        if amount > balance {
+            return Err(Error::Overpayment);
+        }
+
+        let interest_paid = amount.min(loan.accrued_interest);
+        let principal_paid = amount - interest_paid;
+        loan.accrued_interest -= interest_paid;
+        loan.outstanding -= principal_paid;
+        let left = balance - amount;
+        if left == 0 {
+            loan.status = LoanStatus::Repaid;
+        }
+        storage::save_loan(&env, loan_id, &loan);
+        pay(&env, &borrower, &loan.lender, amount);
+
+        PaymentMade {
+            loan_id,
+            amount,
+            interest_paid,
+            principal_paid,
+        }
+        .publish(&env);
+        if left == 0 {
+            LoanRepaid { loan_id }.publish(&env);
+        }
+        Ok(left)
     }
 
     /// Full balance as of the current ledger. Zero once the loan is closed.
     pub fn payoff_amount(env: Env, loan_id: u64) -> Result<i128, Error> {
-        todo!()
+        up_to_date_loan(&env, loan_id)?.balance()
     }
 
     /// Pays the current lender in full, closes the loan and opens a new one
@@ -63,7 +120,78 @@ impl Mudi {
         todo!()
     }
 
+    /// The loan as last written. Interest since then shows in `payoff_amount`.
     pub fn get_loan(env: Env, loan_id: u64) -> Result<Loan, Error> {
-        todo!()
+        storage::load_loan(&env, loan_id)
     }
+}
+
+fn check_terms(
+    env: &Env,
+    lender: &Address,
+    borrower: &Address,
+    rate_bps: u32,
+    due_at: u64,
+) -> Result<(), Error> {
+    if lender == borrower {
+        return Err(Error::SameParty);
+    }
+    if rate_bps == 0 || rate_bps > MAX_RATE_BPS {
+        return Err(Error::InvalidRate);
+    }
+    if due_at <= env.ledger().timestamp() {
+        return Err(Error::InvalidDueDate);
+    }
+    Ok(())
+}
+
+fn new_loan(
+    env: &Env,
+    lender: &Address,
+    borrower: &Address,
+    principal: i128,
+    rate_bps: u32,
+    due_at: u64,
+    previous_loan_id: Option<u64>,
+) -> Loan {
+    let now = env.ledger().timestamp();
+    Loan {
+        lender: lender.clone(),
+        borrower: borrower.clone(),
+        principal,
+        outstanding: principal,
+        accrued_interest: 0,
+        rate_bps,
+        opened_at: now,
+        due_at,
+        accrued_until: now,
+        status: LoanStatus::Active,
+        previous_loan_id,
+    }
+}
+
+fn up_to_date_loan(env: &Env, loan_id: u64) -> Result<Loan, Error> {
+    let mut loan = storage::load_loan(env, loan_id)?;
+    if loan.status == LoanStatus::Active {
+        loan.accrue(env.ledger().timestamp(), storage::period_seconds(env))?;
+    }
+    Ok(loan)
+}
+
+/// A signature only proves control of an address, so the borrower who signed
+/// must also be the one who owes this loan.
+fn active_loan(env: &Env, loan_id: u64, borrower: &Address) -> Result<Loan, Error> {
+    let loan = up_to_date_loan(env, loan_id)?;
+    if loan.status != LoanStatus::Active {
+        return Err(Error::LoanNotActive);
+    }
+    if loan.borrower != *borrower {
+        return Err(Error::NotBorrower);
+    }
+    Ok(loan)
+}
+
+/// Moves funds from one party to another. The contract is never either of them.
+fn pay(env: &Env, from: &Address, to: &Address, amount: i128) {
+    TokenClient::new(env, &storage::token(env)).transfer(from, to, &amount);
 }
