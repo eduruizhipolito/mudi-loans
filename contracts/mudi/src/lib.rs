@@ -3,6 +3,9 @@
 
 mod errors;
 mod events;
+mod storage;
+#[cfg(test)]
+mod test;
 mod types;
 
 pub use errors::Error;
