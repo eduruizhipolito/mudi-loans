@@ -10,7 +10,7 @@
   "scripts": {
     "demo": "vite web",
     "build": "vite build web",
-    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test web/src/*.test.ts",
+    "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test client/*.test.ts web/src/*.test.ts",
     "deploy": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/deploy.ts",
     "e2e": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/e2e.ts",
     "typecheck": "tsc"

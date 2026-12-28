@@ -1,12 +1,13 @@
 import {
   Address,
   type Keypair,
+  TransactionBuilder,
   type xdr,
   contract,
   rpc,
   scValToNative,
 } from "@stellar/stellar-sdk";
-import { NETWORK_PASSPHRASE, RPC_URL, whenRpcIsFree } from "./network.ts";
+import { NETWORK_PASSPHRASE, RPC_URL, server } from "./network.ts";
 
 /** Ledgers a signature stays valid for: about 5 minutes. */
 const SIGNATURE_LEDGERS = 60;
@@ -104,6 +105,25 @@ export class FailedOnNetwork extends Error {
   }
 }
 
+/** The network did not take the transaction, so nothing changed. */
+export class NotAccepted extends Error {
+  constructor() {
+    super("The network did not accept the transaction");
+    this.name = "NotAccepted";
+  }
+}
+
+/** The transaction was sent and its outcome is not known yet. */
+export class Unconfirmed extends Error {
+  readonly hash: string;
+
+  constructor(hash: string) {
+    super("The network did not confirm the transaction in time");
+    this.name = "Unconfirmed";
+    this.hash = hash;
+  }
+}
+
 type Call<T> = contract.AssembledTransaction<contract.Result<T>>;
 type Method<Args, T> = (args: Args, options?: contract.MethodOptions) => Promise<Call<T>>;
 
@@ -145,6 +165,8 @@ export class Mudi {
   readonly #client: ContractMethods;
   /** Called as each transaction moves forward. */
   onStage: (stage: Stage) => void = () => {};
+  /** Called when the network accepts a transaction, before it confirms it. */
+  onSubmitted: (hash: string) => void = () => {};
 
   private constructor(client: ContractMethods) {
     this.#client = client;
@@ -155,12 +177,13 @@ export class Mudi {
       contractId,
       networkPassphrase: NETWORK_PASSPHRASE,
       rpcUrl: RPC_URL,
+      server,
     });
     return new Mudi(client);
   }
 
   async loan(loanId: bigint): Promise<Loan> {
-    const raw = read(await whenRpcIsFree(() => this.#client.get_loan({ loan_id: loanId })));
+    const raw = read(await this.#client.get_loan({ loan_id: loanId }));
     return {
       lender: raw.lender,
       borrower: raw.borrower,
@@ -176,7 +199,7 @@ export class Mudi {
   }
 
   async payoff(loanId: bigint): Promise<bigint> {
-    return read(await whenRpcIsFree(() => this.#client.payoff_amount({ loan_id: loanId })));
+    return read(await this.#client.payoff_amount({ loan_id: loanId }));
   }
 
   /** The borrower sends the transaction. The lender signs its part of it. */
@@ -195,9 +218,7 @@ export class Mudi {
     };
     return withNextLoanId(async () => {
       this.onStage("preparing");
-      const call = await whenRpcIsFree(() =>
-        this.#client.open_loan(args, { publicKey: borrower.publicKey() }),
-      );
+      const call = await this.#client.open_loan(args, { publicKey: borrower.publicKey() });
       return this.#send(call, borrower, [lender]);
     });
   }
@@ -205,9 +226,7 @@ export class Mudi {
   async repay(borrower: Keypair, loanId: bigint, amount: bigint): Promise<Sent<bigint>> {
     this.onStage("preparing");
     const args = { borrower: borrower.publicKey(), loan_id: loanId, amount };
-    const call = await whenRpcIsFree(() =>
-      this.#client.repay(args, { publicKey: borrower.publicKey() }),
-    );
+    const call = await this.#client.repay(args, { publicKey: borrower.publicKey() });
     return this.#send(call, borrower, []);
   }
 
@@ -232,14 +251,12 @@ export class Mudi {
     };
     return withNextLoanId(async () => {
       this.onStage("preparing");
-      const call = await whenRpcIsFree(() =>
-        this.#client.refinance(args, { publicKey: borrower.publicKey() }),
-      );
+      const call = await this.#client.refinance(args, { publicKey: borrower.publicKey() });
       const payoff = signedTransferAmount(call, newLender.publicKey());
       try {
         return { ...(await this.#send(call, borrower, [newLender])), payoff };
       } catch (error) {
-        const current = await this.payoff(loanId);
+        const current = await this.payoff(loanId).catch(() => payoff);
         if (current !== payoff && current > 0n) throw new BalanceChanged(payoff, current);
         throw error;
       }
@@ -256,19 +273,25 @@ export class Mudi {
     }
     if (others.length > 0) {
       // Checks the signatures against the current balance before paying a fee.
-      await whenRpcIsFree(() => call.simulate());
+      await call.simulate();
       requireSimulated(call);
     }
     const { signTransaction } = contract.basicNodeSigner(sender, NETWORK_PASSPHRASE);
-    const sent = await call.signAndSend({
-      signTransaction: async (transaction, options) => {
-        const signed = await signTransaction(transaction, options);
-        this.onStage("sending");
-        return signed;
-      },
-    });
-    const hash = sent.sendTransactionResponse?.hash;
-    if (!hash) throw new Error("The network did not return a transaction hash");
+    let hash = "";
+    const sent = await call
+      .signAndSend({
+        signTransaction: async (transaction, options) => {
+          const signed = await signTransaction(transaction, options);
+          hash = hex(TransactionBuilder.fromXDR(signed.signedTxXdr, NETWORK_PASSPHRASE).hash());
+          this.onStage("sending");
+          return signed;
+        },
+        watcher: { onSubmitted: () => this.onSubmitted(hash) },
+      })
+      .catch((error: unknown) => {
+        if (error instanceof contract.SentTransaction.Errors.SendFailed) throw new NotAccepted();
+        throw hash ? new Unconfirmed(hash) : error;
+      });
     if (sent.getTransactionResponse?.status === rpc.Api.GetTransactionStatus.FAILED) {
       throw new FailedOnNetwork(hash);
     }
@@ -290,6 +313,9 @@ async function withNextLoanId<T>(attempt: () => Promise<T>): Promise<T> {
     }
   }
 }
+
+const hex = (bytes: Uint8Array) =>
+  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 
 function read<T>(call: Call<T>): T {
   requireSimulated(call);

@@ -21,7 +21,6 @@ import {
   createFundedAccount,
   pause,
   transactionUrl,
-  whenRpcIsFree,
 } from "../client/network.ts";
 
 const { contractId, token, periodSeconds } = deployment;
@@ -41,7 +40,7 @@ const tokenClient = await contract.Client.from<Token>({
   networkPassphrase: NETWORK_PASSPHRASE,
   rpcUrl: RPC_URL,
 });
-const balance = async (id: string) => (await whenRpcIsFree(() => tokenClient.balance({ id }))).result;
+const balance = async (id: string) => (await tokenClient.balance({ id })).result;
 
 async function rejected(what: string, reason: ContractErrorName, call: Promise<unknown>) {
   const error = await call.then(
