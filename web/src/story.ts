@@ -20,12 +20,14 @@ export const PRINCIPAL = 5_000n * UNIT;
 export const RATE_A = 4_000;
 export const RATE_B = 2_500;
 export const MIN_PAYMENT = 1;
-export const MAX_PAYMENT = 3_500;
-/**
- * What Lender B's account lets its lending key pay in a day. It covers the
- * balance it takes over, but not a second loan of the same size.
- */
+export const MAX_PAYMENT = 2_900;
+/** What Lender B's account lets its lending key pay in a day. */
 export const LIMIT_B = 6_000n * UNIT;
+/**
+ * A second loan that Lender B has the funds for, out of its 10,000, but not the
+ * limit: Ana still owes at least 2,100 when she switches.
+ */
+export const EXTRA_LOAN = 4_000n * UNIT;
 const PERIODS_UNTIL_DUE = 730;
 /** Basis points times periods in a year, as in the contract. */
 const INTEREST_DENOMINATOR = 10_000n * 365n;
@@ -79,8 +81,8 @@ export class Story {
   paidOff = 0n;
   /** The contract refused a payment to the closed loan. */
   oldLoanRefused = false;
-  /** Lender B's account refused to lend more than its limit. */
-  extraLoanRefused = false;
+  /** How Lender B's account answered when asked for more than its limit. */
+  extraLoan: "refused" | "opened" | undefined;
   current: LoanView | undefined;
   previous: LoanView | undefined;
   readonly receipts: Receipt[] = [];
@@ -187,10 +189,13 @@ export class Story {
       const { mudi, ana } = this.#ready();
       const terms = { rateBps: RATE_B, dueAt: dueDate() };
       try {
-        await mudi.openLoan(await this.#setUpB(), ana, PRINCIPAL, terms);
+        const { hash } = await mudi.openLoan(await this.#setUpB(), ana, EXTRA_LOAN, terms);
+        // A day after the switch, the limit is available again.
+        this.#receipt("Second loan opened", `Lender B sent ${units(EXTRA_LOAN)} to Ana`, hash);
+        this.extraLoan = "opened";
       } catch (error) {
         if (!(error instanceof LimitExceeded)) throw error;
-        this.extraLoanRefused = true;
+        this.extraLoan = "refused";
       }
     });
 
@@ -292,7 +297,7 @@ function explain(error: unknown, during: Busy): Notice {
     return {
       tone: "problem",
       title: "Lender B's account refused this",
-      detail: `It is over its limit of ${units(LIMIT_B)} a day. No money moved.`,
+      detail: `It is over its limit of ${units(LIMIT_B)} a day. No money moved. Reload the page to start over.`,
     };
   }
   if (error instanceof TransferRefused) {

@@ -37,9 +37,10 @@ export async function createSmartAccount(): Promise<Lender> {
 }
 
 /**
- * An account whose returned key can use Mudi and pay out up to `dailyLimit` in
- * about 24 hours, and nothing else. The limit counts every transfer, not only
- * loans. The owner's key, which could change the rules, is not kept.
+ * An account whose returned key can call Mudi and transfer up to `dailyLimit`
+ * in about 24 hours. The limit counts every transfer the account makes, not only
+ * loans. It does not cover `claim`, where Mudi pays from what it holds. The
+ * owner's key, which could change the rules, is not kept.
  */
 export async function createLimitedAccount(dailyLimit: bigint): Promise<Lender> {
   const { owner, client } = await deployAccount();

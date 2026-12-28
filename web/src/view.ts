@@ -6,6 +6,7 @@ import { MONTHS, installments } from "./compare.ts";
 import { amount, money, rate, shortAddress, toNumber } from "./format.ts";
 import {
   type Busy,
+  EXTRA_LOAN,
   LIMIT_B,
   MAX_PAYMENT,
   MIN_PAYMENT,
@@ -310,15 +311,27 @@ function closedScene(story: Story, actions: Actions): Scene {
     `,
     side: html`
       ${signatures(true)}
-      ${story.extraLoanRefused
-        ? html`<div class="notice" role="alert">
-            <strong>Lender B’s own account refused.</strong>
-            It already paid ${amount(story.paidOff)} today, and ${amount(PRINCIPAL)} more would go over
-            its limit of ${amount(LIMIT_B)}. Mudi did not decide this. No money moved.
-          </div>`
-        : button(story, `Ask Lender B for ${amount(PRINCIPAL)} more`, story.askForMore)}
+      ${extraLoan(story)}
     `,
   };
+}
+
+function extraLoan(story: Story) {
+  switch (story.extraLoan) {
+    case "refused":
+      return html`<div class="notice" role="alert">
+        <strong>Lender B’s own account refused.</strong>
+        It already paid ${amount(story.paidOff)} today, and ${amount(EXTRA_LOAN)} more would go over its
+        limit of ${amount(LIMIT_B)}. Mudi did not decide this. No money moved.
+      </div>`;
+    case "opened":
+      return html`<div class="notice" role="alert">
+        <strong>Lender B lent ${amount(EXTRA_LOAN)} more.</strong>
+        A day has passed since the switch, so its limit of ${amount(LIMIT_B)} was available again.
+      </div>`;
+    default:
+      return button(story, `Ask Lender B for ${amount(EXTRA_LOAN)} more`, story.askForMore);
+  }
 }
 
 /* Pieces shared by the steps. */
