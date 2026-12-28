@@ -40,6 +40,17 @@ In the same run, lender C lends Ana 1,000 and then makes its account refuse paym
 
 If the lender changes its account after the others have signed, the network undoes the transaction and the client signs again. We forced that on testnet: [dbc79fd1](https://stellar.expert/explorer/testnet/tx/dbc79fd19df1b5853089cec9c11b4a42e4d40f87f9ab4df2cf02e6267921d70a) is the second attempt of a refinance whose lender blocked its account in between.
 
+## Lenders with smart accounts
+
+Another run of `npm run e2e`, on December 28, 2026, with the same contract. Lender A is the smart account [`CB4SK7NL…E2PXGCKW`](https://stellar.expert/explorer/testnet/contract/CB4SK7NLNC4RXI5BXJDEXWDOYROSVEP3ZKHULCDEXXURORTPE2PXGCKW). Lender B is [`CBTG23EO…NJG6Q3R4`](https://stellar.expert/explorer/testnet/contract/CBTG23EOC6X7YOBMNYJCHKLHHP6IKHOSDD6ODGVAUYVQH44QNJG6Q3R4), whose lending key can pay out up to 6,000 a day.
+
+| Step | Result | Transaction |
+|---|---|---|
+| Lender A lends Ana 5,000 at 40% | Loan 25 opens | [2ff06688](https://stellar.expert/explorer/testnet/tx/2ff066884a865cc5080fe512e1e43979e0026332abc372b064d7fb0669e6e9a1) |
+| Ana pays 1,000 | Lender A's smart account receives it | [be8b9a29](https://stellar.expert/explorer/testnet/tx/be8b9a29fc39d268d004b64e201d69a132bb4d7c7dc74e5b5d3593b0f8a0fb52) |
+| Lender B refinances at 25% | Lender A receives 4,005.4794521, loan 25 closes and loan 26 opens | [af36d0c5](https://stellar.expert/explorer/testnet/tx/af36d0c5f7ed775ca834446a0c3ec6e4aa67f95d79fe7479f41bb6a112dc1f55) |
+| Lender B is asked for 5,000 more | Its account refuses with `SpendingLimitExceeded` | None. It stops in simulation |
+
 ## Two loans in the same ledger
 
 Loan ids are sequential, so two loans opened in the same ledger compete for one id. [This transaction](https://stellar.expert/explorer/testnet/tx/7b5bff303049190483556a6fb359835ce43374d8cd3f0dfce8b287dcb724e708) lost that race on an earlier deployment. The network undid it and no funds moved except the fee. The client now signs again with the same terms. See [ADR 0001](adr/0001-loan-contract.md#consequences).

@@ -8,7 +8,7 @@ Ana owes 5,000 at 40% a year and finds a lender at 25%. She may repay early, but
 
 ## Try it
 
-- **[Open the demo](https://eduruizhipolito.github.io/mudi-loans/)**. You play Ana and both lenders with throwaway testnet accounts. No wallet needed.
+- **[Open the demo](https://eduruizhipolito.github.io/mudi-loans/)**. You play Ana and both lenders with throwaway testnet accounts. The lenders use smart accounts. No wallet needed.
 - Contract: [`CAB2YOBN…XD5KUZMDK`](https://stellar.expert/explorer/testnet/contract/CAB2YOBNVPBUPAEANTQDLOIP3PTNALGMJSI556QVHJ5P7H7XD5KUZMDK)
 - [A transaction for each step](docs/evidence.md), and the calls the contract refuses
 
@@ -54,6 +54,12 @@ Payments to a lender pass through the contract and reach the lender in the same 
 
 [ADR 0001](docs/adr/0001-loan-contract.md) covers storage, interest, authorization and the alternatives we discarded.
 
+### Lenders with smart accounts
+
+A lender can use a classic Stellar account or a smart account, which is a contract that sets its own rules for signing. In the demo both lenders use [OpenZeppelin's smart account](https://docs.openzeppelin.com/stellar-contracts/accounts/authorization-flow). The key lender B lends with can pay out up to 6,000 a day. Ask it for a second loan that goes over that and [its own account refuses](docs/evidence.md#lenders-with-smart-accounts), not Mudi.
+
+This needed no change in Mudi's contract. [ADR 0002](docs/adr/0002-smart-accounts-for-lenders.md) explains the rules and what a stolen key could still do.
+
 ## Who it is for
 
 People with an uncollateralized loan who find a better rate, and the lenders who want to win them over.
@@ -90,7 +96,8 @@ In our example, moving 5,000 over 24 equal payments from 40% to 25% nominal save
 | If this key leaks | The attacker can | The attacker cannot |
 |---|---|---|
 | Borrower | Spend the borrower's funds, including through `repay`. Together with a willing lender, open a loan or refinance on bad terms, up to 50% a year | Reduce or erase what is owed without paying it |
-| Lender | Spend the lender's funds, including on new loans, and take the payments it receives or can claim | Change the balance, the rate or the date of a loan |
+| Lender, classic account | Spend the lender's funds, including on new loans, and take the payments it receives or can claim | Change the balance, the rate or the date of a loan |
+| Lender, limited key of a smart account | Send up to the daily limit to anyone, lend within it, and claim payments held for that lender | Go over the limit, or change the account's rules or code |
 | Deployer | Nothing in Mudi. It has no special power | Pause, change or empty the contract |
 
 The demo creates its keys in the browser and keeps them in memory only.
@@ -100,6 +107,7 @@ The contract's tests cover missing signatures, accounts that refuse payments, un
 ## Limitations
 
 - **Payments a lender refuses stay in the contract until it claims them.** We checked this on testnet with [an account that really refuses XLM](docs/evidence.md#a-lender-cannot-block-the-exit). A lender that keeps changing its account at the right moment could still delay a payment.
+- **The smart account code is not ours.** It is OpenZeppelin's, and the version on testnet is [newer than the audited one](https://github.com/stellar/smart-account-kit#security-status). Signing with a fingerprint is possible with it, but we have not built that.
 - **Other assets need their own review.** The issuer of an asset such as USDC could freeze the contract's address, which would stop every payment. The demo uses XLM, which has no issuer. [ADR 0001](docs/adr/0001-loan-contract.md#consequences) has the details.
 - It works only for loans opened in Mudi, not for existing debts.
 - The legal agreement would have to recognize this record as the valid balance.
