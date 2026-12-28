@@ -1,0 +1,294 @@
+import {
+  type Keypair,
+  type xdr,
+  contract,
+  rpc,
+  scValToNative,
+} from "@stellar/stellar-sdk";
+import { NETWORK_PASSPHRASE, RPC_URL, whenRpcIsFree } from "./network.ts";
+
+/** Ledgers a signature stays valid for: about 5 minutes. */
+const SIGNATURE_LEDGERS = 60;
+
+export type LoanStatus = "Active" | "Repaid" | "Refinanced";
+
+export interface Loan {
+  lender: string;
+  borrower: string;
+  principal: bigint;
+  outstanding: bigint;
+  accruedInterest: bigint;
+  rateBps: number;
+  openedAt: bigint;
+  dueAt: bigint;
+  status: LoanStatus;
+  previousLoanId: bigint | undefined;
+}
+
+export interface Terms {
+  rateBps: number;
+  dueAt: bigint;
+}
+
+export interface Sent<T> {
+  result: T;
+  hash: string;
+}
+
+/** Names of the contract's own errors, in the order of their codes. */
+const ERROR_NAMES = [
+  "InvalidPeriod",
+  "InvalidAmount",
+  "InvalidRate",
+  "InvalidDueDate",
+  "SameParty",
+  "SameLender",
+  "LoanNotFound",
+  "LoanNotActive",
+  "NotBorrower",
+  "Overpayment",
+  "PayoffExceedsMax",
+  "Overflow",
+] as const;
+
+export type ContractErrorName = (typeof ERROR_NAMES)[number];
+
+/** The contract refused the call during simulation, so no transaction exists. */
+export class RejectedInSimulation extends Error {
+  readonly reason: ContractErrorName | undefined;
+
+  constructor(detail: string) {
+    const code = /Error\(Contract, #(\d+)\)/.exec(detail)?.[1];
+    const reason = code ? ERROR_NAMES[Number(code) - 1] : undefined;
+    super(reason ?? detail.split("\n")[0]);
+    this.name = "RejectedInSimulation";
+    this.reason = reason;
+  }
+}
+
+/** The balance moved after the new lender signed. Nothing was paid. */
+export class BalanceChanged extends Error {
+  readonly signed: bigint;
+  readonly current: bigint;
+
+  constructor(signed: bigint, current: bigint) {
+    super("The balance changed after it was signed");
+    this.name = "BalanceChanged";
+    this.signed = signed;
+    this.current = current;
+  }
+}
+
+/** The network ran the transaction and undid it. Only the fee was charged. */
+export class FailedOnNetwork extends Error {
+  readonly hash: string;
+
+  constructor(hash: string) {
+    super("The network rejected the transaction");
+    this.name = "FailedOnNetwork";
+    this.hash = hash;
+  }
+}
+
+type Call<T> = contract.AssembledTransaction<contract.Result<T>>;
+type Method<Args, T> = (args: Args, options?: contract.MethodOptions) => Promise<Call<T>>;
+
+interface RawLoan {
+  lender: string;
+  borrower: string;
+  principal: bigint;
+  outstanding: bigint;
+  accrued_interest: bigint;
+  rate_bps: number;
+  opened_at: bigint;
+  due_at: bigint;
+  status: { tag: LoanStatus };
+  previous_loan_id: bigint | undefined;
+}
+
+interface ContractMethods {
+  open_loan: Method<
+    { lender: string; borrower: string; principal: bigint; rate_bps: number; due_at: bigint },
+    bigint
+  >;
+  repay: Method<{ borrower: string; loan_id: bigint; amount: bigint }, bigint>;
+  payoff_amount: Method<{ loan_id: bigint }, bigint>;
+  refinance: Method<
+    {
+      new_lender: string;
+      borrower: string;
+      loan_id: bigint;
+      new_rate_bps: number;
+      new_due_at: bigint;
+      max_payoff: bigint;
+    },
+    bigint
+  >;
+  get_loan: Method<{ loan_id: bigint }, RawLoan>;
+}
+
+export class Mudi {
+  readonly #client: ContractMethods;
+
+  private constructor(client: ContractMethods) {
+    this.#client = client;
+  }
+
+  static async connect(contractId: string): Promise<Mudi> {
+    const client = await contract.Client.from<ContractMethods>({
+      contractId,
+      networkPassphrase: NETWORK_PASSPHRASE,
+      rpcUrl: RPC_URL,
+    });
+    return new Mudi(client);
+  }
+
+  async loan(loanId: bigint): Promise<Loan> {
+    const raw = read(await whenRpcIsFree(() => this.#client.get_loan({ loan_id: loanId })));
+    return {
+      lender: raw.lender,
+      borrower: raw.borrower,
+      principal: raw.principal,
+      outstanding: raw.outstanding,
+      accruedInterest: raw.accrued_interest,
+      rateBps: raw.rate_bps,
+      openedAt: raw.opened_at,
+      dueAt: raw.due_at,
+      status: raw.status.tag,
+      previousLoanId: raw.previous_loan_id,
+    };
+  }
+
+  async payoff(loanId: bigint): Promise<bigint> {
+    return read(await whenRpcIsFree(() => this.#client.payoff_amount({ loan_id: loanId })));
+  }
+
+  /** The borrower sends the transaction. The lender signs its part of it. */
+  async openLoan(
+    lender: Keypair,
+    borrower: Keypair,
+    principal: bigint,
+    terms: Terms,
+  ): Promise<Sent<bigint>> {
+    const args = {
+      lender: lender.publicKey(),
+      borrower: borrower.publicKey(),
+      principal,
+      rate_bps: terms.rateBps,
+      due_at: terms.dueAt,
+    };
+    return withNextLoanId(async () => {
+      const call = await whenRpcIsFree(() =>
+        this.#client.open_loan(args, { publicKey: borrower.publicKey() }),
+      );
+      return send(call, borrower, [lender]);
+    });
+  }
+
+  async repay(borrower: Keypair, loanId: bigint, amount: bigint): Promise<Sent<bigint>> {
+    const args = { borrower: borrower.publicKey(), loan_id: loanId, amount };
+    const call = await whenRpcIsFree(() =>
+      this.#client.repay(args, { publicKey: borrower.publicKey() }),
+    );
+    return send(call, borrower, []);
+  }
+
+  /**
+   * The borrower sends the transaction and the new lender signs the exact
+   * payoff. The previous lender takes no part.
+   */
+  async refinance(
+    newLender: Keypair,
+    borrower: Keypair,
+    loanId: bigint,
+    terms: Terms,
+    maxPayoff: bigint,
+  ): Promise<Sent<bigint> & { payoff: bigint }> {
+    const args = {
+      new_lender: newLender.publicKey(),
+      borrower: borrower.publicKey(),
+      loan_id: loanId,
+      new_rate_bps: terms.rateBps,
+      new_due_at: terms.dueAt,
+      max_payoff: maxPayoff,
+    };
+    return withNextLoanId(async () => {
+      const call = await whenRpcIsFree(() =>
+        this.#client.refinance(args, { publicKey: borrower.publicKey() }),
+      );
+      const payoff = signedTransferAmount(call, newLender.publicKey());
+      try {
+        return { ...(await send(call, borrower, [newLender])), payoff };
+      } catch (error) {
+        const current = await this.payoff(loanId);
+        if (current !== payoff && current > 0n) throw new BalanceChanged(payoff, current);
+        throw error;
+      }
+    });
+  }
+}
+
+/**
+ * A transaction names the loan id it will write. If someone else's loan takes
+ * that id first, the network undoes the transaction, so sign it again with the
+ * same terms.
+ */
+async function withNextLoanId<T>(attempt: () => Promise<T>): Promise<T> {
+  for (let tries = 1; ; tries++) {
+    try {
+      return await attempt();
+    } catch (error) {
+      if (!(error instanceof FailedOnNetwork) || tries === 4) throw error;
+    }
+  }
+}
+
+function read<T>(call: Call<T>): T {
+  requireSimulated(call);
+  return call.result.unwrap();
+}
+
+function requireSimulated<T>(call: Call<T>): asserts call is Call<T> & {
+  simulation: rpc.Api.SimulateTransactionSuccessResponse;
+} {
+  const { simulation } = call;
+  if (!simulation) throw new Error("The call was not simulated");
+  if (rpc.Api.isSimulationError(simulation)) {
+    throw new RejectedInSimulation(simulation.error);
+  }
+}
+
+async function send<T>(call: Call<T>, sender: Keypair, others: Keypair[]): Promise<Sent<T>> {
+  requireSimulated(call);
+  const expiration = call.simulation.latestLedger + SIGNATURE_LEDGERS;
+  for (const signer of others) {
+    const { signAuthEntry } = contract.basicNodeSigner(signer, NETWORK_PASSPHRASE);
+    await call.signAuthEntries({ address: signer.publicKey(), signAuthEntry, expiration });
+  }
+  if (others.length > 0) {
+    // Checks the signatures against the current balance before paying a fee.
+    await whenRpcIsFree(() => call.simulate());
+    requireSimulated(call);
+  }
+  const { signTransaction } = contract.basicNodeSigner(sender, NETWORK_PASSPHRASE);
+  const sent = await call.signAndSend({ signTransaction });
+  const hash = sent.sendTransactionResponse?.hash;
+  if (!hash) throw new Error("The network did not return a transaction hash");
+  if (sent.getTransactionResponse?.status === rpc.Api.GetTransactionStatus.FAILED) {
+    throw new FailedOnNetwork(hash);
+  }
+  return { result: sent.result.unwrap(), hash };
+}
+
+/** Reads the token amount that `signer` is about to authorize in this call. */
+function signedTransferAmount<T>(call: Call<T>, signer: string): bigint {
+  requireSimulated(call);
+  const entries: xdr.SorobanAuthorizationEntry[] = call.simulation.result?.auth ?? [];
+  for (const entry of entries) {
+    const transfer = entry.rootInvocation.subInvocations[0];
+    if (transfer?.function.type !== "sorobanAuthorizedFunctionTypeContractFn") continue;
+    const [from, , amount] = transfer.function.contractFn.args.map((arg) => scValToNative(arg));
+    if (from === signer) return BigInt(amount);
+  }
+  throw new Error("The call does not include a transfer from the new lender");
+}

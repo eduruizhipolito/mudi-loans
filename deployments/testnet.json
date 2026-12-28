@@ -1,0 +1,10 @@
+{
+  "network": "testnet",
+  "contractId": "CCZKJVUVJNNHUOHCVTZ7UBREXSJ5SZV4I6QD63U6S3M4LJLKYGX7AFK5",
+  "wasmHash": "c1481f959f1808563a991d753ac310da63b17b0393103b2face5a2ff9b6e8381",
+  "token": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+  "tokenName": "XLM",
+  "periodSeconds": 60,
+  "uploadTransaction": "57f8dd11f8ef9f0d0dff96d975b5c3cc40ede31b5dfc504e0d1b9e63c918e417",
+  "deployTransaction": "980a474f979fbdf37b03f68b22cbcca14c252a1c7c8e6adbd44bc2cdbdcc3ff6"
+}
