@@ -141,7 +141,7 @@ The contract's tests cover missing signatures, accounts that refuse payments, un
 - It does not stop a borrower from defaulting. The lender carries that risk.
 - Payments made outside Mudi are not reflected.
 - Amounts and addresses are public. The contract stores no names or documents.
-- Interest is simple, with no fees, insurance or late charges.
+- Interest is simple, with no insurance or late charges. The borrower pays no fee to Mudi.
 - Two loans opened in the same ledger compete for the same number. One fails without moving the loan's funds and the client signs it again.
 
 ## License
