@@ -9,7 +9,7 @@ Ana owes 5,000 at 40% a year and finds a lender at 25%. She may repay early, but
 ## Try it
 
 - **[Open the demo](https://eduruizhipolito.github.io/mudi-loans/)**. You play Ana and both lenders with throwaway testnet accounts. The lenders use smart accounts. No wallet needed.
-- Contract: [`CAB2YOBN…XD5KUZMDK`](https://stellar.expert/explorer/testnet/contract/CAB2YOBNVPBUPAEANTQDLOIP3PTNALGMJSI556QVHJ5P7H7XD5KUZMDK)
+- Contract: [`CBXBNVSE…YMDCYNWR`](https://stellar.expert/explorer/testnet/contract/CBXBNVSEMJJJ3KB7UBSOME2WIKOZFV3LGUE3Y4G36P653HXJYMDCYNWR)
 - [A transaction for each step](docs/evidence.md), and the calls the contract refuses
 
 The demo adds interest every 60 seconds so the balance moves while you watch. In production a period would be one day. Amounts are testnet XLM, shown as test units.
@@ -54,7 +54,7 @@ Payments to a lender pass through the contract and reach the lender in the same 
 
 [ADR 0001](docs/adr/0001-loan-contract.md) covers storage, interest, authorization and the alternatives we discarded.
 
-Each payment reaches the lender with the loan's number attached, so a lender with many loans can tell what it is for by watching its own account. This uses numbered addresses, which Stellar has for accounts and, [since Protocol 30](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md), for contracts. Payments taken with `claim` arrive as one amount, without a number.
+Each payment reaches the lender with the loan's number attached, so a lender with many loans can tell what it is for by watching its own account. This uses numbered addresses, which Stellar has for accounts and, [since Protocol 30](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md), for contracts. [We checked both on testnet](docs/evidence.md#each-payment-carries-its-loan-number). Payments taken with `claim` arrive as one amount, without a number.
 
 ### Lenders with smart accounts
 
