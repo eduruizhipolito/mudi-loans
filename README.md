@@ -9,7 +9,7 @@ Ana owes 5,000 at 40% a year and finds a lender at 25%. She may repay early, but
 ## Try it
 
 - **[Open the demo](https://eduruizhipolito.github.io/mudi-loans/)**. You play Ana and both lenders with throwaway testnet accounts. No wallet needed.
-- Contract: [`CABSJLZR…XJVYJQUG`](https://stellar.expert/explorer/testnet/contract/CABSJLZRBWOA6WJYYWKQWQH2HO56MF6LFA32PH5T4CE56U6IXJVYJQUG)
+- Contract: [`CAB2YOBN…XD5KUZMDK`](https://stellar.expert/explorer/testnet/contract/CAB2YOBNVPBUPAEANTQDLOIP3PTNALGMJSI556QVHJ5P7H7XD5KUZMDK)
 - [A transaction for each step](docs/evidence.md), and the calls the contract refuses
 
 The demo adds interest every 60 seconds so the balance moves while you watch. In production a period would be one day. Amounts are testnet XLM, shown as test units.

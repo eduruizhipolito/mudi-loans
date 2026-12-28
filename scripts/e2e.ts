@@ -24,11 +24,11 @@ import {
   contractUrl,
   createFundedAccount,
   pause,
+  server,
   transactionUrl,
 } from "../client/network.ts";
 
 const { contractId, token, periodSeconds } = deployment;
-const server = new rpc.Server(RPC_URL);
 const PRINCIPAL = 5_000n * UNIT;
 const PAYMENT = 1_000n * UNIT;
 
@@ -43,6 +43,7 @@ const tokenClient = await contract.Client.from<Token>({
   contractId: token,
   networkPassphrase: NETWORK_PASSPHRASE,
   rpcUrl: RPC_URL,
+  server,
 });
 const balance = async (id: string) => (await tokenClient.balance({ id })).result;
 
