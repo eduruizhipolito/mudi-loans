@@ -30,6 +30,9 @@ export interface Terms {
   dueAt: bigint;
 }
 
+/** What a call is doing right now, in order. */
+export type Stage = "preparing" | "signing" | "sending";
+
 export interface Sent<T> {
   result: T;
   hash: string;
@@ -129,6 +132,8 @@ interface ContractMethods {
 
 export class Mudi {
   readonly #client: ContractMethods;
+  /** Called as each transaction moves forward. */
+  onStage: (stage: Stage) => void = () => {};
 
   private constructor(client: ContractMethods) {
     this.#client = client;
@@ -178,19 +183,21 @@ export class Mudi {
       due_at: terms.dueAt,
     };
     return withNextLoanId(async () => {
+      this.onStage("preparing");
       const call = await whenRpcIsFree(() =>
         this.#client.open_loan(args, { publicKey: borrower.publicKey() }),
       );
-      return send(call, borrower, [lender]);
+      return this.#send(call, borrower, [lender]);
     });
   }
 
   async repay(borrower: Keypair, loanId: bigint, amount: bigint): Promise<Sent<bigint>> {
+    this.onStage("preparing");
     const args = { borrower: borrower.publicKey(), loan_id: loanId, amount };
     const call = await whenRpcIsFree(() =>
       this.#client.repay(args, { publicKey: borrower.publicKey() }),
     );
-    return send(call, borrower, []);
+    return this.#send(call, borrower, []);
   }
 
   /**
@@ -213,18 +220,43 @@ export class Mudi {
       max_payoff: maxPayoff,
     };
     return withNextLoanId(async () => {
+      this.onStage("preparing");
       const call = await whenRpcIsFree(() =>
         this.#client.refinance(args, { publicKey: borrower.publicKey() }),
       );
       const payoff = signedTransferAmount(call, newLender.publicKey());
       try {
-        return { ...(await send(call, borrower, [newLender])), payoff };
+        return { ...(await this.#send(call, borrower, [newLender])), payoff };
       } catch (error) {
         const current = await this.payoff(loanId);
         if (current !== payoff && current > 0n) throw new BalanceChanged(payoff, current);
         throw error;
       }
     });
+  }
+
+  async #send<T>(call: Call<T>, sender: Keypair, others: Keypair[]): Promise<Sent<T>> {
+    requireSimulated(call);
+    this.onStage("signing");
+    const expiration = call.simulation.latestLedger + SIGNATURE_LEDGERS;
+    for (const signer of others) {
+      const { signAuthEntry } = contract.basicNodeSigner(signer, NETWORK_PASSPHRASE);
+      await call.signAuthEntries({ address: signer.publicKey(), signAuthEntry, expiration });
+    }
+    if (others.length > 0) {
+      // Checks the signatures against the current balance before paying a fee.
+      await whenRpcIsFree(() => call.simulate());
+      requireSimulated(call);
+    }
+    this.onStage("sending");
+    const { signTransaction } = contract.basicNodeSigner(sender, NETWORK_PASSPHRASE);
+    const sent = await call.signAndSend({ signTransaction });
+    const hash = sent.sendTransactionResponse?.hash;
+    if (!hash) throw new Error("The network did not return a transaction hash");
+    if (sent.getTransactionResponse?.status === rpc.Api.GetTransactionStatus.FAILED) {
+      throw new FailedOnNetwork(hash);
+    }
+    return { result: sent.result.unwrap(), hash };
   }
 }
 
@@ -256,28 +288,6 @@ function requireSimulated<T>(call: Call<T>): asserts call is Call<T> & {
   if (rpc.Api.isSimulationError(simulation)) {
     throw new RejectedInSimulation(simulation.error);
   }
-}
-
-async function send<T>(call: Call<T>, sender: Keypair, others: Keypair[]): Promise<Sent<T>> {
-  requireSimulated(call);
-  const expiration = call.simulation.latestLedger + SIGNATURE_LEDGERS;
-  for (const signer of others) {
-    const { signAuthEntry } = contract.basicNodeSigner(signer, NETWORK_PASSPHRASE);
-    await call.signAuthEntries({ address: signer.publicKey(), signAuthEntry, expiration });
-  }
-  if (others.length > 0) {
-    // Checks the signatures against the current balance before paying a fee.
-    await whenRpcIsFree(() => call.simulate());
-    requireSimulated(call);
-  }
-  const { signTransaction } = contract.basicNodeSigner(sender, NETWORK_PASSPHRASE);
-  const sent = await call.signAndSend({ signTransaction });
-  const hash = sent.sendTransactionResponse?.hash;
-  if (!hash) throw new Error("The network did not return a transaction hash");
-  if (sent.getTransactionResponse?.status === rpc.Api.GetTransactionStatus.FAILED) {
-    throw new FailedOnNetwork(hash);
-  }
-  return { result: sent.result.unwrap(), hash };
 }
 
 /** Reads the token amount that `signer` is about to authorize in this call. */
