@@ -7,10 +7,12 @@ import {
   rpc,
   scValToNative,
 } from "@stellar/stellar-sdk";
-import { NETWORK_PASSPHRASE, RPC_URL, server } from "./network.ts";
+import { MAX_FEE, NETWORK_PASSPHRASE, RPC_URL, server } from "./network.ts";
 
 /** Ledgers a signature stays valid for: about 5 minutes. */
 const SIGNATURE_LEDGERS = 60;
+/** After this, a transaction that was not included can no longer run. */
+const SECONDS_TO_CONFIRM = 60;
 
 export type LoanStatus = "Active" | "Repaid" | "Refinanced";
 
@@ -218,7 +220,7 @@ export class Mudi {
     };
     return withNextLoanId(async () => {
       this.onStage("preparing");
-      const call = await this.#client.open_loan(args, { publicKey: borrower.publicKey() });
+      const call = await this.#client.open_loan(args, sentBy(borrower));
       return this.#send(call, borrower, [lender]);
     });
   }
@@ -226,7 +228,7 @@ export class Mudi {
   async repay(borrower: Keypair, loanId: bigint, amount: bigint): Promise<Sent<bigint>> {
     this.onStage("preparing");
     const args = { borrower: borrower.publicKey(), loan_id: loanId, amount };
-    const call = await this.#client.repay(args, { publicKey: borrower.publicKey() });
+    const call = await this.#client.repay(args, sentBy(borrower));
     return this.#send(call, borrower, []);
   }
 
@@ -251,7 +253,7 @@ export class Mudi {
     };
     return withNextLoanId(async () => {
       this.onStage("preparing");
-      const call = await this.#client.refinance(args, { publicKey: borrower.publicKey() });
+      const call = await this.#client.refinance(args, sentBy(borrower));
       const payoff = signedTransferAmount(call, newLender.publicKey());
       try {
         return { ...(await this.#send(call, borrower, [newLender])), payoff };
@@ -313,6 +315,12 @@ async function withNextLoanId<T>(attempt: () => Promise<T>): Promise<T> {
     }
   }
 }
+
+const sentBy = (account: Keypair): contract.MethodOptions => ({
+  publicKey: account.publicKey(),
+  fee: MAX_FEE,
+  timeoutInSeconds: SECONDS_TO_CONFIRM,
+});
 
 const hex = (bytes: Uint8Array) =>
   Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");

@@ -7,7 +7,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import {
   Asset,
-  BASE_FEE,
   Operation,
   TransactionBuilder,
   contract,
@@ -15,6 +14,7 @@ import {
   rpc,
 } from "@stellar/stellar-sdk";
 import {
+  MAX_FEE,
   NETWORK_PASSPHRASE,
   RPC_URL,
   contractUrl,
@@ -36,7 +36,7 @@ const signer = contract.basicNodeSigner(deployer, NETWORK_PASSPHRASE);
 
 const upload = await server.prepareTransaction(
   new TransactionBuilder(await server.getAccount(deployer.publicKey()), {
-    fee: BASE_FEE,
+    fee: MAX_FEE,
     networkPassphrase: NETWORK_PASSPHRASE,
   })
     .addOperation(Operation.uploadContractWasm({ wasm }))
@@ -59,6 +59,7 @@ const deployment = await contract.Client.deploy(
     networkPassphrase: NETWORK_PASSPHRASE,
     rpcUrl: RPC_URL,
     publicKey: deployer.publicKey(),
+    fee: MAX_FEE,
     ...signer,
   },
 );

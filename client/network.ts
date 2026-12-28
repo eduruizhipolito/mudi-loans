@@ -11,6 +11,13 @@ export const UNIT = 10_000_000n;
 export const transactionUrl = (hash: string) => `${EXPLORER_URL}/tx/${hash}`;
 export const contractUrl = (id: string) => `${EXPLORER_URL}/contract/${id}`;
 
+/**
+ * The most a transaction offers to be included, in stroops: 1 test XLM. The
+ * network charges less unless it is busy. With the minimum fee, a transaction
+ * can wait for minutes while others pay more.
+ */
+export const MAX_FEE = "10000000";
+
 export const pause = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
