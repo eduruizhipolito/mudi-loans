@@ -76,6 +76,7 @@ This is why interest accrues by whole periods and not by the second. `max_payoff
 
 - **The previous lender cannot veto a refinance, but it must be able to receive the payment.** With an issued asset such as USDC, a lender that uses a classic account can delete its trustline or lower its limit, and the transfer then fails. XLM has no trustline, so the demo is not affected. A production deployment with an issued asset should require lenders to collect at a contract address, which needs no trustline. The asset's issuer could still freeze an address.
 - **No Mudi function moves funds into the contract**, and there is no function to take them out. Tokens that someone sends directly to the contract address are lost.
+- Loan ids are sequential, and a Stellar transaction declares the entries it will write before it runs. If two loans open in the same ledger, one takes the id that both expected and the other fails without moving funds. The client simulates and signs again. A busy production deployment would need ids that do not depend on a shared counter.
 - The contract does not enforce an installment schedule. Equal monthly payments through `repay` amortize the loan as the French method does, because interest is charged on the outstanding principal and each payment covers interest first.
 
 ## Alternatives considered
