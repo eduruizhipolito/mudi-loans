@@ -19,6 +19,11 @@ jobs:
       - run: cargo test --locked
       - uses: stellar/stellar-cli@v30.0.1
       - run: stellar contract build --locked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mudi-wasm
+          path: target/wasm32v1-none/release/mudi.wasm
+          if-no-files-found: error
 
   client:
     runs-on: ubuntu-latest
