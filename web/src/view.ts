@@ -80,12 +80,12 @@ function stage(story: Story) {
       ${step === "closed"
         ? nothing
         : html`<div
-            class="coin"
+            class="track"
             aria-hidden="true"
             ?data-moving=${sending}
-            style="left: ${sending ? PLACE[to] : PLACE[from]}"
+            style="transform: translateX(${sending ? PLACE[to] : PLACE[from]})"
           >
-            ${amount(value)}
+            <span class="coin">${amount(value)}</span>
           </div>`}
     </section>
   `;
@@ -334,10 +334,12 @@ function signatures(signed: boolean) {
   `;
 }
 
-function status({ busy, notice }: Story) {
+function status({ busy, notice, sentUrl }: Story) {
   return html`
     <div class="status" role="status">
-      ${busy ? html`<p>${PROGRESS[busy]}</p>` : nothing}
+      ${busy
+        ? html`<p>${PROGRESS[busy]} ${sentUrl ? explorerLink(sentUrl) : nothing}</p>`
+        : nothing}
       ${notice && !busy
         ? html`<div class="notice">
             <strong>${notice.title}.</strong> ${notice.detail}

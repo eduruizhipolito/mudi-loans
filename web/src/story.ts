@@ -2,11 +2,12 @@ import type { Keypair } from "@stellar/stellar-sdk";
 import {
   BalanceChanged,
   FailedOnNetwork,
-  type Loan,
   Mudi,
+  NotAccepted,
   RejectedInSimulation,
   type Stage,
   TransferRefused,
+  Unconfirmed,
 } from "../../client/mudi.ts";
 import { UNIT, createFundedAccount, transactionUrl } from "../../client/network.ts";
 import deployment from "../../deployments/testnet.json";
@@ -39,23 +40,31 @@ export interface Notice {
 
 export interface LoanView {
   id: bigint;
-  loan: Loan;
+  rateBps: number;
+  outstanding: bigint;
   payoff: bigint;
 }
 
 /** The most Ana accepts: the balance she reviewed plus one period of interest. */
-export function payoffLimit({ loan, payoff }: LoanView): bigint {
-  const onePeriod = loan.outstanding * BigInt(loan.rateBps);
+export function payoffLimit({ rateBps, outstanding, payoff }: LoanView): bigint {
+  const onePeriod = outstanding * BigInt(rateBps);
   return payoff + (onePeriod + INTEREST_DENOMINATOR - 1n) / INTEREST_DENOMINATOR;
 }
 
 export type Busy = Stage | "funding" | "checking";
 
-/** Everything the page shows, and the only place that changes it. */
+/**
+ * Everything the page shows, and the only place that changes it.
+ *
+ * Each step moves on with what the confirmed transaction returned. `refresh`
+ * reads the contract again later, so a failed read cannot hide a payment.
+ */
 export class Story {
   step: Step = "start";
   busy: Busy | undefined;
   notice: Notice | undefined;
+  /** The transaction on its way, once the network accepts it. */
+  sentUrl: string | undefined;
   /** What Ana is paying Lender A in the current payment. */
   payment = 0n;
   /** What Lender B paid Lender A. */
@@ -88,7 +97,8 @@ export class Story {
         createFundedAccount(),
         createFundedAccount(),
       ]);
-      mudi.onStage = (stage) => this.#set({ busy: stage });
+      mudi.onStage = (stage) => this.#set({ busy: stage, sentUrl: undefined });
+      mudi.onSubmitted = (hash) => this.#set({ sentUrl: transactionUrl(hash) });
       this.#mudi = mudi;
       this.#accounts = { ana, lenderA, lenderB };
       this.step = "open";
@@ -101,7 +111,7 @@ export class Story {
         rateBps: RATE_A,
         dueAt: dueDate(),
       });
-      this.current = await this.#look(result);
+      this.current = { id: result, rateBps: RATE_A, outstanding: PRINCIPAL, payoff: PRINCIPAL };
       this.#receipt("Loan opened", `Lender A sent ${units(PRINCIPAL)} to Ana`, hash);
       this.step = "pay";
     });
@@ -110,8 +120,8 @@ export class Story {
     this.#run("preparing", async () => {
       const { mudi, ana, current } = this.#ready();
       this.payment = amount;
-      const { hash } = await mudi.repay(ana, current.id, amount);
-      this.current = await this.#look(current.id);
+      const { result: left, hash } = await mudi.repay(ana, current.id, amount);
+      this.current = { ...current, outstanding: left, payoff: left };
       this.#receipt("Payment made", `Ana sent ${units(amount)} to Lender A`, hash);
       this.step = "offer";
     });
@@ -130,10 +140,13 @@ export class Story {
           }
           throw error;
         });
-      [this.previous, this.current] = await Promise.all([
-        this.#look(current.id),
-        this.#look(sent.result),
-      ]);
+      this.previous = current;
+      this.current = {
+        id: sent.result,
+        rateBps: RATE_B,
+        outstanding: sent.payoff,
+        payoff: sent.payoff,
+      };
       this.paidOff = sent.payoff;
       this.#receipt("Lender changed", `Lender B sent ${units(sent.payoff)} to Lender A`, sent.hash);
       this.step = "closed";
@@ -164,7 +177,7 @@ export class Story {
   async #look(id: bigint): Promise<LoanView> {
     const { mudi } = this.#ready();
     const [loan, payoff] = await Promise.all([mudi.loan(id), mudi.payoff(id)]);
-    return { id, loan, payoff };
+    return { id, rateBps: loan.rateBps, outstanding: loan.outstanding, payoff };
   }
 
   #ready() {
@@ -190,7 +203,7 @@ export class Story {
     this.#set({ notice: undefined });
   }
 
-  #set(change: Partial<Pick<Story, "busy" | "current" | "notice">>) {
+  #set(change: Partial<Pick<Story, "busy" | "current" | "notice" | "sentUrl">>) {
     Object.assign(this, change);
     this.#onChange();
   }
@@ -207,7 +220,7 @@ export class Story {
         this.current = { ...this.current, payoff: error.current };
       }
     }
-    this.#set({ busy: undefined });
+    this.#set({ busy: undefined, sentUrl: undefined });
   }
 }
 
@@ -247,6 +260,21 @@ function explain(error: unknown, during: Busy): Notice {
       url: transactionUrl(error.hash),
     };
   }
+  if (error instanceof Unconfirmed) {
+    return {
+      tone: "attention",
+      title: "We do not know yet if this went through",
+      detail: "Open the transaction before trying again. If it succeeded, start over instead.",
+      url: transactionUrl(error.hash),
+    };
+  }
+  if (error instanceof NotAccepted) {
+    return {
+      tone: "problem",
+      title: "Stellar did not accept the transaction",
+      detail: "Nothing changed and no money moved. You can try again.",
+    };
+  }
   if (during === "funding") {
     return {
       tone: "problem",
@@ -257,7 +285,6 @@ function explain(error: unknown, during: Busy): Notice {
   return {
     tone: "problem",
     title: "Stellar testnet stopped answering",
-    detail:
-      "The transaction may still have gone through. Compare the balance shown here with your last step before trying again, or reload to start over with new accounts.",
+    detail: "Nothing was sent and no money moved. Wait a moment and try again.",
   };
 }

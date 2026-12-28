@@ -76,7 +76,7 @@ header {
 /* Stage */
 
 .stage {
-  --share-a: 50%;
+  --share-a: 0.5;
   position: relative;
   overflow: hidden;
   flex: none;
@@ -87,24 +87,24 @@ header {
 }
 
 .stage[data-owes="b"] {
-  --share-a: 40%;
+  --share-a: 0.4;
 }
 
 .field {
   position: absolute;
   inset: 0;
-  transition:
-    right 900ms ease,
-    left 900ms ease;
+  transition: transform 900ms ease;
 }
 
 .field.a {
-  right: calc(100% - var(--share-a));
+  transform: scaleX(var(--share-a));
+  transform-origin: left;
   background: var(--lender-a);
 }
 
 .field.b {
-  left: var(--share-a);
+  transform: scaleX(calc(1 - var(--share-a)));
+  transform-origin: right;
   background: var(--lender-b);
 }
 
@@ -186,9 +186,20 @@ header {
   opacity: 1;
 }
 
+.track {
+  position: absolute;
+  inset: 14px 0 auto;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.track[data-moving] {
+  visibility: visible;
+  transition: transform 1.6s cubic-bezier(0.6, 0, 0.3, 1);
+}
+
 .coin {
   position: absolute;
-  top: 14px;
   transform: translateX(-50%);
   padding: 8px 16px;
   border-radius: 999px;
@@ -196,12 +207,6 @@ header {
   font-size: 17px;
   font-weight: 700;
   white-space: nowrap;
-  visibility: hidden;
-}
-
-.coin[data-moving] {
-  visibility: visible;
-  transition: left 1.6s cubic-bezier(0.6, 0, 0.3, 1);
 }
 
 /* Steps */
@@ -321,11 +326,11 @@ input {
   font-variant-numeric: tabular-nums;
 }
 
-input[aria-invalid] {
+input[aria-invalid="true"] {
   border-color: #b3340a;
 }
 
-input[aria-invalid] + .quiet {
+input[aria-invalid="true"] + .quiet {
   color: #a32e07;
   font-weight: 700;
 }
@@ -414,7 +419,7 @@ footer {
 @media (prefers-reduced-motion: reduce) {
   .field,
   .rope,
-  .coin[data-moving] {
+  .track[data-moving] {
     transition: none;
   }
 }

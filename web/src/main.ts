@@ -29,7 +29,7 @@ function pay(event: SubmitEvent) {
   if (!input) return;
   const amount = input.valueAsNumber;
   const valid = amount >= MIN_PAYMENT && amount <= MAX_PAYMENT;
-  input.toggleAttribute("aria-invalid", !valid);
+  input.setAttribute("aria-invalid", String(!valid));
   if (!valid) {
     input.focus();
     return;
