@@ -56,6 +56,7 @@ const ERROR_NAMES = [
   "Overpayment",
   "PayoffExceedsMax",
   "Overflow",
+  "NothingToClaim",
 ] as const;
 
 export type ContractErrorName = (typeof ERROR_NAMES)[number];
@@ -160,6 +161,8 @@ interface ContractMethods {
     },
     bigint
   >;
+  claim: Method<{ lender: string; to: string }, bigint>;
+  held_amount: (args: { lender: string }) => Promise<contract.AssembledTransaction<bigint>>;
   get_loan: Method<{ loan_id: bigint }, RawLoan>;
 }
 
@@ -263,6 +266,19 @@ export class Mudi {
         throw error;
       }
     });
+  }
+
+  /** Takes the payments the lender's account refused, to the address it picks. */
+  async claim(lender: Keypair, to: string): Promise<Sent<bigint>> {
+    this.onStage("preparing");
+    const args = { lender: lender.publicKey(), to };
+    const call = await this.#client.claim(args, sentBy(lender));
+    return this.#send(call, lender, []);
+  }
+
+  /** What a lender can take with `claim`. */
+  async heldAmount(lender: string): Promise<bigint> {
+    return (await this.#client.held_amount({ lender })).result;
   }
 
   async #send<T>(call: Call<T>, sender: Keypair, others: Keypair[]): Promise<Sent<T>> {
