@@ -15,14 +15,16 @@ The demo contract uses a 60-second interest period so the balance moves while yo
 
 ## How to run
 
-Requires Node.js 22.12 or later. No keys or environment variables: the script creates its own testnet accounts.
+Requires Node.js 22.12 or later. No keys or environment variables: the demo creates its own testnet accounts.
 
 ```sh
 npm ci
-npm run e2e
+npm run demo
 ```
 
-It takes about two minutes and prints a link for every transaction.
+Open the address it prints and play the three people in the browser.
+
+To run the same story in the terminal, with a check at every step, use `npm run e2e`. It takes about two minutes and prints a link for every transaction.
 
 ## Build and test the contract
 
