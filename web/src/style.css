@@ -1,0 +1,446 @@
+:root {
+  --paper: #eceff7;
+  --card: #ffffff;
+  --ink: #1f2a63;
+  --text: #262b45;
+  --quiet: #565d7e;
+  --line: #ccd2e6;
+  --lender-a: #b8432a;
+  --lender-b: #0d7358;
+  --attention: #fff3d1;
+  --problem: #fde6e0;
+  color-scheme: light;
+  font-family: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  font-size: 1.0625rem;
+  line-height: 1.55;
+  color: var(--text);
+  background: var(--paper);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --paper: #12162b;
+    --card: #1c2140;
+    --ink: #c9d2ff;
+    --text: #e4e7f5;
+    --quiet: #a7aecb;
+    --line: #363d63;
+    --lender-a: #f08a6b;
+    --lender-b: #58c9a5;
+    --attention: #453a17;
+    --problem: #4c2620;
+    color-scheme: dark;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+#app {
+  max-width: 68rem;
+  margin: 0 auto;
+  padding: 1.25rem max(1.25rem, env(safe-area-inset-right)) 3rem
+    max(1.25rem, env(safe-area-inset-left));
+}
+
+h1,
+h2,
+.wordmark,
+.balance {
+  font-family: "Bricolage Grotesque Variable", system-ui, sans-serif;
+  color: var(--ink);
+  line-height: 1.15;
+  text-wrap: balance;
+  margin: 0;
+}
+
+p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+a {
+  color: var(--ink);
+  text-underline-offset: 0.2em;
+}
+
+:focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+h2:focus {
+  outline: none;
+}
+
+.skip {
+  position: absolute;
+  left: -100rem;
+}
+
+.skip:focus {
+  left: 1rem;
+  background: var(--card);
+  padding: 0.5rem 1rem;
+}
+
+.masthead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+}
+
+.wordmark {
+  font-size: 1.5rem;
+  font-weight: 750;
+}
+
+.tag,
+.help {
+  color: var(--quiet);
+  font-size: 0.9375rem;
+}
+
+.intro {
+  display: grid;
+  gap: 0.75rem;
+  max-width: 40rem;
+  padding: 2.5rem 0 2rem;
+}
+
+h1 {
+  font-size: clamp(2rem, 1.4rem + 2.6vw, 3.1rem);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.board {
+  display: grid;
+  gap: 1.5rem;
+}
+
+.story {
+  list-style: none;
+  counter-reset: step;
+  margin: 0;
+  padding: 0;
+}
+
+.step {
+  counter-increment: step;
+  display: grid;
+  grid-template-columns: 2.25rem minmax(0, 1fr);
+  padding: 1rem 0;
+  border-top: 1px solid var(--line);
+}
+
+.step::before {
+  content: counter(step);
+  font-weight: 700;
+  color: var(--quiet);
+  line-height: 1.5;
+}
+
+.step h2 {
+  font-size: 1.3rem;
+  font-weight: 650;
+}
+
+.step[data-state="later"] h2 {
+  color: var(--quiet);
+  font-weight: 500;
+}
+
+.done {
+  margin-left: 0.4rem;
+  color: var(--lender-b);
+  font: 600 0.9375rem "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+}
+
+.body {
+  grid-column: 2;
+  display: grid;
+  gap: 1rem;
+  padding-top: 0.75rem;
+  justify-items: start;
+}
+
+.review,
+.loan dl {
+  margin: 0;
+  width: 100%;
+}
+
+.review div,
+.loan dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 1.25rem;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+dt {
+  color: var(--quiet);
+  flex: 0 1 auto;
+}
+
+dd {
+  margin: 0;
+  flex: 0 1 60%;
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.primary {
+  appearance: none;
+  border: 0;
+  border-radius: 0.6rem;
+  min-height: 3rem;
+  padding: 0.6rem 1.25rem;
+  background: var(--ink);
+  color: var(--paper);
+  font: 650 1.0625rem "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.primary:hover {
+  background: color-mix(in oklab, var(--ink) 86%, var(--lender-b));
+}
+
+.primary:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+form {
+  display: grid;
+  gap: 0.4rem;
+  justify-items: start;
+}
+
+form .primary {
+  margin-top: 0.6rem;
+}
+
+label {
+  font-weight: 600;
+}
+
+input {
+  width: 12rem;
+  max-width: 100%;
+  min-height: 3rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--quiet);
+  border-radius: 0.6rem;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+input[aria-invalid] {
+  border: 2px solid var(--lender-a);
+}
+
+input[aria-invalid] + .help {
+  color: var(--lender-a);
+  font-weight: 600;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+caption {
+  text-align: left;
+  color: var(--quiet);
+  padding-bottom: 0.4rem;
+}
+
+th,
+td {
+  padding: 0.55rem 0 0.55rem 0.75rem;
+  border-bottom: 1px solid var(--line);
+  text-align: right;
+  font-weight: 600;
+}
+
+tr > :first-child {
+  text-align: left;
+  padding-left: 0;
+  font-weight: 400;
+}
+
+thead th:nth-child(2) {
+  color: var(--lender-a);
+}
+
+thead th:nth-child(3) {
+  color: var(--lender-b);
+}
+
+.saving {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--lender-b);
+}
+
+.status:not(:has(*)) {
+  display: none;
+}
+
+.progress {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.notice {
+  display: grid;
+  gap: 0.25rem;
+  padding: 0.9rem 1rem;
+  border-radius: 0.6rem;
+  background: var(--problem);
+}
+
+.notice[data-tone="attention"] {
+  background: var(--attention);
+}
+
+.side {
+  display: grid;
+  gap: 1.5rem;
+  align-content: start;
+}
+
+/* The loan is one card. Its colored edge is whoever holds it. */
+.loan {
+  --holder: var(--quiet);
+  position: relative;
+  overflow: hidden;
+  padding: 1.25rem 1.25rem 0.75rem 2rem;
+  border-radius: 0.9rem;
+  background: var(--card);
+}
+
+.loan::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0.75rem;
+  background: var(--holder);
+  transition: background-color 500ms ease;
+}
+
+.loan[data-holder="lenderA"] {
+  --holder: var(--lender-a);
+}
+
+.loan[data-holder="lenderB"] {
+  --holder: var(--lender-b);
+}
+
+.loan h2 {
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+
+.loan.empty p {
+  color: var(--quiet);
+  padding: 0.4rem 0 0.5rem;
+}
+
+.balance {
+  font-size: clamp(2.2rem, 1.8rem + 1.6vw, 3rem);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  padding: 0.25rem 0 0.5rem;
+}
+
+.balance span {
+  font-size: 1.1rem;
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--quiet);
+}
+
+.loan dl div:last-child {
+  border-bottom: 0;
+}
+
+.receipts h2 {
+  font-size: 1.1rem;
+}
+
+.receipts ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.receipts li {
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+footer {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 3rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+footer a,
+footer .help > span {
+  margin-right: 1.25rem;
+}
+
+@media (min-width: 56rem) {
+  .board {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 3rem;
+  }
+
+  .side {
+    position: sticky;
+    top: 1.5rem;
+    align-self: start;
+  }
+}
+
+@media (max-width: 55.99rem) {
+  .side {
+    order: -1;
+  }
+
+  .receipts {
+    display: none;
+  }
+
+  .board:has(.receipts) {
+    padding-bottom: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loan::before {
+    transition: none;
+  }
+}
