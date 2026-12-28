@@ -24,7 +24,8 @@ pub struct PaymentMade {
     pub principal_paid: i128,
 }
 
-/// The lender's account refused a payment, so Mudi keeps it until `claim`.
+/// An account refused a payment, so Mudi keeps it until `claim`. `lender` is
+/// Mudi's own fee account when the payment was its part of a fee.
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PaymentHeld {
@@ -62,6 +63,9 @@ pub struct LoanRefinanced {
     pub lender: Address,
     pub borrower: Address,
     pub payoff: i128,
+    /// Paid by the new lender on top of `payoff`, to each of the two.
+    pub fee_to_lender: i128,
+    pub fee_to_mudi: i128,
     pub rate_bps: u32,
     pub due_at: u64,
 }

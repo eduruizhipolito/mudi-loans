@@ -2,6 +2,10 @@ use super::*;
 use crate::{LoanStatus, PaymentClaimed, PaymentHeld};
 use soroban_sdk::{testutils::Events as _, Event as _};
 
+/// What lender A is owed when its 5,000 loan moves at once: 5,000 and half of
+/// the 100 fee.
+const OWED_A: i128 = 5_050 * UNIT;
+
 fn claim(s: &Setup, lender: &Address, to: &Address) -> CallResult<i128> {
     s.sign(&[Signature {
         signer: lender.clone(),
@@ -18,6 +22,7 @@ fn a_lender_that_refuses_payment_cannot_stop_a_refinance() {
     let old_id = s.open_default();
     s.advance(10 * PERIOD);
     let payoff = s.mudi.payoff_amount(&old_id);
+    let owed = payoff + lender_fee(payoff);
     let [ana, lender_a, lender_b, _] = s.balances();
     s.set_can_receive(&s.lender_a, false);
 
@@ -26,15 +31,18 @@ fn a_lender_that_refuses_payment_cannot_stop_a_refinance() {
     let held = PaymentHeld {
         loan_id: old_id,
         lender: s.lender_a.clone(),
-        amount: payoff,
+        amount: owed,
     };
     let events = s.env.events().all().filter_by_contract(&s.mudi.address);
     assert_eq!(
         events.events().first(),
         Some(&held.to_xdr(&s.env, &s.mudi.address))
     );
-    assert_eq!(s.balances(), [ana, lender_a, lender_b - payoff, payoff]);
-    assert_eq!(s.mudi.held_amount(&s.lender_a), payoff);
+    assert_eq!(
+        s.balances(),
+        [ana, lender_a, lender_b - payoff - whole_fee(payoff), owed]
+    );
+    assert_eq!(s.mudi.held_amount(&s.lender_a), owed);
     assert_eq!(s.mudi.get_loan(&old_id).status, LoanStatus::Refinanced);
     assert_eq!(s.mudi.payoff_amount(&old_id), 0);
     assert_eq!(s.mudi.get_loan(&new_id).lender, s.lender_b);
@@ -64,18 +72,18 @@ fn a_lender_claims_its_money_once_at_the_address_it_picks() {
     s.refinance(&Refinance::by_lender_b(&s, loan_id));
     let to = Address::generate(&s.env);
 
-    assert_eq!(claim(&s, &s.lender_a, &to), Ok(Ok(PRINCIPAL)));
+    assert_eq!(claim(&s, &s.lender_a, &to), Ok(Ok(OWED_A)));
 
     assert_eq!(
         s.env.events().all().filter_by_contract(&s.mudi.address),
         std::vec![PaymentClaimed {
             lender: s.lender_a.clone(),
             to: to.clone(),
-            amount: PRINCIPAL,
+            amount: OWED_A,
         }
         .to_xdr(&s.env, &s.mudi.address)]
     );
-    assert_eq!(s.token.balance(&to), PRINCIPAL);
+    assert_eq!(s.token.balance(&to), OWED_A);
     assert_eq!(s.token.balance(&s.mudi.address), 0);
     assert_eq!(s.mudi.held_amount(&s.lender_a), 0);
     assert_eq!(
@@ -99,7 +107,7 @@ fn only_the_lender_can_claim_its_money() {
         claim(&s, &s.lender_b, &s.lender_b).unwrap_err().unwrap(),
         Error::NothingToClaim
     );
-    assert_eq!(s.mudi.held_amount(&s.lender_a), PRINCIPAL);
+    assert_eq!(s.mudi.held_amount(&s.lender_a), OWED_A);
 }
 
 #[test]
@@ -111,10 +119,10 @@ fn a_claim_that_cannot_be_delivered_stays_held() {
 
     assert!(claim(&s, &s.lender_a, &s.lender_a).is_err());
 
-    assert_eq!(s.mudi.held_amount(&s.lender_a), PRINCIPAL);
+    assert_eq!(s.mudi.held_amount(&s.lender_a), OWED_A);
     s.set_can_receive(&s.lender_a, true);
-    assert_eq!(claim(&s, &s.lender_a, &s.lender_a), Ok(Ok(PRINCIPAL)));
-    assert_eq!(s.token.balance(&s.lender_a), FUNDS);
+    assert_eq!(claim(&s, &s.lender_a, &s.lender_a), Ok(Ok(OWED_A)));
+    assert_eq!(s.token.balance(&s.lender_a), FUNDS - PRINCIPAL + OWED_A);
 }
 
 #[test]
@@ -130,7 +138,7 @@ fn the_same_signatures_work_whether_or_not_the_lender_can_receive() {
         s.sign(&signatures);
         terms.call(&s).unwrap().unwrap();
 
-        let held = if can_receive { 0 } else { PRINCIPAL };
+        let held = if can_receive { 0 } else { OWED_A };
         assert_eq!(s.mudi.held_amount(&s.lender_a), held);
         assert_eq!(s.token.balance(&s.mudi.address), held);
     }
@@ -146,7 +154,7 @@ fn a_claim_cannot_send_the_money_back_to_mudi() {
     let result = claim(&s, &s.lender_a, &s.mudi.address);
 
     assert_eq!(result.unwrap_err().unwrap(), Error::InvalidRecipient);
-    assert_eq!(s.mudi.held_amount(&s.lender_a), PRINCIPAL);
+    assert_eq!(s.mudi.held_amount(&s.lender_a), OWED_A);
 }
 
 #[test]

@@ -2,6 +2,7 @@
 
 mod errors;
 mod events;
+mod fee;
 mod interest;
 mod reference;
 mod storage;
@@ -15,21 +16,38 @@ pub use events::{
 };
 pub use types::{Loan, LoanStatus};
 
+use fee::Fee;
 use soroban_sdk::{contract, contractimpl, panic_with_error, token::TokenClient, Address, Env};
 
 const MAX_RATE_BPS: u32 = 5_000;
+const MAX_FEE_BPS: u32 = 500;
 
 #[contract]
 pub struct Mudi;
 
 #[contractimpl]
 impl Mudi {
-    /// Sets the asset every loan uses and the length of one interest period.
-    pub fn __constructor(env: Env, token: Address, period_seconds: u64) {
+    /// Sets the asset every loan uses, the length of one interest period and
+    /// the fee for moving a loan. None of them can change later.
+    ///
+    /// `treasury` receives Mudi's half of each fee. It has no other power.
+    pub fn __constructor(
+        env: Env,
+        token: Address,
+        period_seconds: u64,
+        fee_bps: u32,
+        treasury: Address,
+    ) {
         if period_seconds == 0 {
             panic_with_error!(&env, Error::InvalidPeriod);
         }
-        storage::initialize(&env, &token, period_seconds);
+        if fee_bps > MAX_FEE_BPS {
+            panic_with_error!(&env, Error::InvalidFee);
+        }
+        if treasury == env.current_contract_address() {
+            panic_with_error!(&env, Error::InvalidRecipient);
+        }
+        storage::initialize(&env, &token, period_seconds, fee_bps, &treasury);
     }
 
     /// Moves `principal` from the lender to the borrower and opens a loan.
@@ -89,7 +107,8 @@ impl Mudi {
             loan.status = LoanStatus::Repaid;
         }
         storage::save_loan(&env, loan_id, &loan);
-        pay_lender(&env, loan_id, &borrower, &loan.lender, amount)?;
+        pay(&env, &borrower, &env.current_contract_address(), amount);
+        deliver(&env, loan_id, &loan.lender, amount)?;
 
         PaymentMade {
             loan_id,
@@ -109,8 +128,18 @@ impl Mudi {
         up_to_date_loan(&env, loan_id)?.balance()
     }
 
+    /// The part of the balance, in basis points, that a new lender pays as a
+    /// fee in `refinance`.
+    pub fn fee_bps(env: Env) -> u32 {
+        storage::fee_bps(&env)
+    }
+
     /// Pays the current lender in full, closes the loan and opens a new one
     /// with `new_lender`. The current lender signs nothing.
+    ///
+    /// `new_lender` also pays the fee, half to the current lender and half to
+    /// Mudi. The fee never becomes debt: the new loan is for the balance, which
+    /// is what `max_payoff` limits.
     pub fn refinance(
         env: Env,
         new_lender: Address,
@@ -133,6 +162,8 @@ impl Mudi {
             return Err(Error::PayoffExceedsMax);
         }
 
+        let fee = Fee::on(payoff, storage::fee_bps(&env))?;
+
         old.outstanding = 0;
         old.accrued_interest = 0;
         old.status = LoanStatus::Refinanced;
@@ -147,7 +178,13 @@ impl Mudi {
             Some(loan_id),
         );
         let new_loan_id = storage::add_loan(&env, &new)?;
-        pay_lender(&env, loan_id, &new_lender, &old.lender, payoff)?;
+        let to_lender = payoff.checked_add(fee.to_lender).ok_or(Error::Overflow)?;
+        let total = to_lender.checked_add(fee.to_mudi).ok_or(Error::Overflow)?;
+        pay(&env, &new_lender, &env.current_contract_address(), total);
+        deliver(&env, loan_id, &old.lender, to_lender)?;
+        if fee.to_mudi > 0 {
+            deliver(&env, loan_id, &storage::treasury(&env), fee.to_mudi)?;
+        }
 
         LoanRefinanced {
             previous_loan_id: loan_id,
@@ -156,6 +193,8 @@ impl Mudi {
             lender: new_lender,
             borrower,
             payoff,
+            fee_to_lender: fee.to_lender,
+            fee_to_mudi: fee.to_mudi,
             rate_bps: new_rate_bps,
             due_at: new_due_at,
         }
@@ -257,37 +296,29 @@ fn active_loan(env: &Env, loan_id: u64, borrower: &Address) -> Result<Loan, Erro
     Ok(loan)
 }
 
-/// Pays a lender through Mudi, in this same call. If the lender's account
-/// refuses the money, Mudi keeps it for that lender instead of failing, so a
-/// lender cannot trap a borrower by making its account unable to receive.
+/// Passes on money that Mudi received earlier in this same call. If the
+/// account refuses it, Mudi keeps it for that account instead of failing, so
+/// nobody can trap a borrower by making an account unable to receive.
 ///
-/// The transfer to the lender carries the loan's number, so a lender with many
-/// loans can match each payment from the asset's events alone.
+/// The transfer carries the loan's number, so a lender with many loans can
+/// match each payment from the asset's events alone.
 ///
 /// The payer always signs a transfer to Mudi. If it signed one to the lender,
 /// a refusal would need a different signature.
-fn pay_lender(
-    env: &Env,
-    loan_id: u64,
-    from: &Address,
-    lender: &Address,
-    amount: i128,
-) -> Result<(), Error> {
-    let mudi = env.current_contract_address();
-    pay(env, from, &mudi, amount);
+fn deliver(env: &Env, loan_id: u64, to: &Address, amount: i128) -> Result<(), Error> {
     let delivered = TokenClient::new(env, &storage::token(env)).try_transfer(
-        &mudi,
-        reference::with_number(env, lender, loan_id),
+        &env.current_contract_address(),
+        reference::with_number(env, to, loan_id),
         &amount,
     );
     if let Ok(Ok(())) = delivered {
         return Ok(());
     }
 
-    storage::add_held(env, lender, amount)?;
+    storage::add_held(env, to, amount)?;
     PaymentHeld {
         loan_id,
-        lender: lender.clone(),
+        lender: to.clone(),
         amount,
     }
     .publish(env);

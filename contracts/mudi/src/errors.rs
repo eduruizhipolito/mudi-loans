@@ -18,4 +18,5 @@ pub enum Error {
     Overflow = 12,
     NothingToClaim = 13,
     InvalidRecipient = 14,
+    InvalidFee = 15,
 }

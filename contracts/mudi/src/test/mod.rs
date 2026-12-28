@@ -1,5 +1,6 @@
 extern crate std;
 
+mod fee;
 mod held;
 mod interest;
 mod invariants;
@@ -25,6 +26,7 @@ pub const PRINCIPAL: i128 = 5_000 * UNIT;
 pub const FUNDS: i128 = 10_000 * UNIT;
 pub const RATE_A: u32 = 4_000;
 pub const RATE_B: u32 = 2_500;
+pub const FEE_BPS: u32 = 200;
 /// ceil(5,000 units * 40% / 365), worked out by hand: 5.4794520547... units.
 pub const ONE_PERIOD_INTEREST: i128 = 54_794_521;
 
@@ -45,10 +47,16 @@ pub struct Setup {
     pub ana: Address,
     pub lender_a: Address,
     pub lender_b: Address,
+    /// Receives Mudi's half of each fee.
+    pub treasury: Address,
 }
 
 impl Setup {
     pub fn new() -> Self {
+        Self::with_fee(FEE_BPS)
+    }
+
+    pub fn with_fee(fee_bps: u32) -> Self {
         let env = Env::default();
         env.ledger().set_timestamp(START);
 
@@ -56,13 +64,15 @@ impl Setup {
         let sac = env.register_stellar_asset_contract_v2(issuer);
         sac.issuer().set_flag(IssuerFlags::RevocableFlag);
         let asset = sac.address();
-        let contract = env.register(Mudi, (asset.clone(), PERIOD));
+        let treasury = Address::generate(&env);
+        let contract = env.register(Mudi, (asset.clone(), PERIOD, fee_bps, treasury.clone()));
         let setup = Self {
             mudi: MudiClient::new(&env, &contract),
             token: TokenClient::new(&env, &asset),
             ana: Address::generate(&env),
             lender_a: Address::generate(&env),
             lender_b: Address::generate(&env),
+            treasury,
             env,
         };
         setup.fund(&setup.ana, FUNDS);
@@ -272,12 +282,12 @@ pub struct Refinance {
     pub rate_bps: u32,
     pub due_at: u64,
     pub max_payoff: i128,
-    /// The exact amount the new lender agrees to pay.
-    pub signed_payoff: i128,
+    /// The exact amount the new lender agrees to pay, with the fee.
+    pub signed_total: i128,
 }
 
 impl Refinance {
-    /// Lender B offers 25%, signing for the balance as of now.
+    /// Lender B offers 25%, signing for the balance as of now plus the fee.
     pub fn by_lender_b(s: &Setup, loan_id: u64) -> Self {
         let payoff = s.mudi.payoff_amount(&loan_id);
         Self {
@@ -287,7 +297,7 @@ impl Refinance {
             rate_bps: RATE_B,
             due_at: DUE,
             max_payoff: payoff + UNIT * 100,
-            signed_payoff: payoff,
+            signed_total: payoff + whole_fee(payoff),
         }
     }
 
@@ -312,7 +322,7 @@ impl Refinance {
             transfer: Some((
                 self.new_lender.clone(),
                 s.mudi.address.clone(),
-                self.signed_payoff,
+                self.signed_total,
             )),
         }
     }
@@ -341,6 +351,16 @@ impl Refinance {
         s.sign(&[self.by_new_lender(s), self.by_borrower(s)]);
         self.call(s).unwrap_err().unwrap()
     }
+}
+
+/// The 2% fee on a balance, worked out without the contract's code.
+pub fn whole_fee(payoff: i128) -> i128 {
+    payoff / 50
+}
+
+/// The part of that fee for the lender that loses the borrower.
+pub fn lender_fee(payoff: i128) -> i128 {
+    whole_fee(payoff) - whole_fee(payoff) / 2
 }
 
 /// The host or the token stopped the call: a missing signature or missing

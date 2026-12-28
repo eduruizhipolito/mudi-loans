@@ -63,6 +63,8 @@ fn every_operation_emits_its_event() {
             lender: s.lender_b.clone(),
             borrower: s.ana.clone(),
             payoff,
+            fee_to_lender: lender_fee(payoff),
+            fee_to_mudi: whole_fee(payoff) - lender_fee(payoff),
             rate_bps: RATE_B,
             due_at: DUE,
         }

@@ -53,7 +53,8 @@ fn a_refinance_pays_the_previous_lender_with_the_old_loan_number() {
     let new_id = s.refinance(&Refinance::by_lender_b(&s, old_id));
 
     assert_ne!(old_id, new_id);
-    assert_eq!(numbers_published(&s), [None, Some(old_id)]);
+    // The third transfer is Mudi's half of the fee.
+    assert_eq!(numbers_published(&s), [None, Some(old_id), Some(old_id)]);
 }
 
 #[test]

@@ -121,5 +121,8 @@ fn opening_rejects_a_lender_that_is_also_the_borrower() {
 #[should_panic(expected = "Error(Contract, #1)")]
 fn deploying_rejects_a_zero_length_period() {
     let s = Setup::new();
-    s.env.register(Mudi, (s.token.address.clone(), 0u64));
+    s.env.register(
+        Mudi,
+        (s.token.address.clone(), 0u64, FEE_BPS, s.treasury.clone()),
+    );
 }

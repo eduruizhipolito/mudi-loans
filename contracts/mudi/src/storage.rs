@@ -11,15 +11,25 @@ const EXTEND_TO: u32 = 120 * LEDGERS_PER_DAY;
 pub enum DataKey {
     Token,
     PeriodSeconds,
+    FeeBps,
+    Treasury,
     NextLoanId,
     Loan(u64),
     Held(Address),
 }
 
-pub fn initialize(env: &Env, token: &Address, period_seconds: u64) {
+pub fn initialize(
+    env: &Env,
+    token: &Address,
+    period_seconds: u64,
+    fee_bps: u32,
+    treasury: &Address,
+) {
     let instance = env.storage().instance();
     instance.set(&DataKey::Token, token);
     instance.set(&DataKey::PeriodSeconds, &period_seconds);
+    instance.set(&DataKey::FeeBps, &fee_bps);
+    instance.set(&DataKey::Treasury, treasury);
     instance.set(&DataKey::NextLoanId, &1u64);
     extend_instance(env);
 }
@@ -30,6 +40,15 @@ pub fn token(env: &Env) -> Address {
 
 pub fn period_seconds(env: &Env) -> u64 {
     from_constructor(env, &DataKey::PeriodSeconds)
+}
+
+pub fn fee_bps(env: &Env) -> u32 {
+    from_constructor(env, &DataKey::FeeBps)
+}
+
+/// The account that receives Mudi's part of each fee.
+pub fn treasury(env: &Env) -> Address {
+    from_constructor(env, &DataKey::Treasury)
 }
 
 pub fn load_loan(env: &Env, loan_id: u64) -> Result<Loan, Error> {

@@ -15,7 +15,12 @@ fn refinancing_pays_the_exact_balance_and_opens_the_new_loan() {
 
     assert_eq!(
         s.balances(),
-        [ana, lender_a + payoff, lender_b - payoff, contract]
+        [
+            ana,
+            lender_a + payoff + lender_fee(payoff),
+            lender_b - payoff - whole_fee(payoff),
+            contract
+        ]
     );
     let old = s.mudi.get_loan(&old_id);
     assert_eq!(old.status, LoanStatus::Refinanced);
