@@ -44,9 +44,13 @@ stellar contract build
 | `repay` | Borrower | Pays the lender, interest first |
 | `payoff_amount` | Nobody | Returns the full balance today |
 | `refinance` | New lender and borrower | Pays the current lender in full, closes the loan and opens the new one |
+| `claim` | A lender | Takes the payments its own account refused, to the address it picks |
+| `held_amount` | Nobody | Returns what a lender can claim |
 | `get_loan` | Nobody | Returns the terms, the status and the loan it replaced |
 
-A refinance happens completely or not at all. If the balance is above the most the borrower accepted, nothing moves. No Mudi function moves funds into the contract, and there is no administrator and no upgrade function.
+A refinance happens completely or not at all. If the balance is above the most the borrower accepted, nothing moves. There is no administrator and no upgrade function.
+
+Payments to a lender pass through the contract and reach the lender in the same transaction. Mudi keeps one only if the lender's account refuses it. Then the loan is still paid, and only that lender can claim the money. Without this, a lender could trap a borrower by making its own account unable to receive.
 
 [ADR 0001](docs/adr/0001-loan-contract.md) covers storage, interest, authorization and the alternatives we discarded.
 
@@ -70,16 +74,16 @@ In our example, moving 5,000 over 24 equal payments from 40% to 25% nominal save
 | If this key leaks | The attacker can | The attacker cannot |
 |---|---|---|
 | Borrower | Spend the borrower's funds, including through `repay`. Together with a willing lender, open a loan or refinance on bad terms, up to 50% a year | Reduce or erase what is owed without paying it |
-| Lender | Spend the lender's funds, including on new loans, and take the payments it receives | Change the balance, the rate or the date of a loan |
+| Lender | Spend the lender's funds, including on new loans, and take the payments it receives or can claim | Change the balance, the rate or the date of a loan |
 | Deployer | Nothing in Mudi. It has no special power | Pause, change or empty the contract |
 
 The demo creates its keys in the browser and keeps them in memory only.
 
-The contract's tests cover missing signatures, unauthorized borrowers, insufficient funds, repeated refinances and overflow. CI runs them on every push, and the deployed code is [the file CI built](docs/evidence.md).
+The contract's tests cover missing signatures, accounts that refuse payments, unauthorized borrowers, insufficient funds, repeated refinances and overflow. CI runs them on every push, and the deployed code is [the file CI built](docs/evidence.md).
 
 ## Limitations
 
-- **A lender can block its own account.** A classic Stellar account can be set to refuse incoming funds, which stops both `repay` and `refinance` on its loans. [We reproduced it on testnet](docs/evidence.md#a-lender-can-still-block-its-own-account). A production version should require lenders to collect at a contract address.
+- **Payments a lender refuses stay in the contract until it claims them.** We checked this on testnet with [an account that really refuses XLM](docs/evidence.md#a-lender-cannot-block-the-exit). With an issued asset such as USDC, its issuer could freeze the contract's address, which would stop every payment. The demo uses XLM, which has no issuer.
 - It works only for loans opened in Mudi, not for existing debts.
 - The legal agreement would have to recognize this record as the valid balance.
 - It does not stop a borrower from defaulting. The lender carries that risk.

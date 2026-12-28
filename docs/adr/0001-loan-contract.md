@@ -6,7 +6,7 @@ Status: accepted, December 27, 2026
 
 A borrower who finds a cheaper loan still needs the current lender to state the balance, take the payment and confirm the cancellation. That lender has no incentive to hurry. Mudi keeps the balance in a contract so a new lender can pay it and take over in one transaction.
 
-Mudi does not lend, assess borrowers or hold funds. Every transfer goes straight from one party to another.
+Mudi does not lend or assess borrowers. It keeps money only when a lender's account refuses a payment, and only for that lender.
 
 ## Decision
 
@@ -18,6 +18,7 @@ One Soroban contract with no administrator and no upgrade function.
 |---|---|---|
 | Token, period length, next loan id | instance | Small and global |
 | `Loan(id)` | persistent, one entry per loan | Must not be lost, and loans do not contend with each other |
+| `Held(lender)` | persistent, one entry per lender with money to claim | Must not be lost. `claim` deletes it |
 
 A closed loan keeps its original `principal` for history. Its `outstanding` and `accrued_interest` are zero, so `payoff_amount` returns 0.
 
@@ -55,12 +56,19 @@ The new loan's principal is the full payoff, so interest owed on the old loan be
 |---|---|---|
 | `open_loan` | Lender | The terms, and the transfer of the principal |
 | | Borrower | The terms |
-| `repay` | Borrower | The payment, and its transfer to the lender |
-| `refinance` | New lender | The new terms, and the transfer of the exact payoff |
+| `repay` | Borrower | The payment, and its transfer to Mudi |
+| `refinance` | New lender | The new terms, and the transfer of the exact payoff to Mudi |
 | | Borrower | The new terms, including `max_payoff` |
 | | Previous lender | Nothing. It accepted this rule in `open_loan` |
+| `claim` | Lender | The address that receives its money |
 
 The `borrower` argument must match the borrower stored in the loan. A valid signature only proves control of an address, not that the address owes the loan.
+
+### Paying a lender
+
+`repay` and `refinance` move the payment from the payer to the contract and from there to the lender, in one call. If the second transfer fails, the contract records the amount under that lender and the call continues. The debt is settled either way, because the payer has paid. The lender takes the money later with `claim`.
+
+The payer's signature is the same in both cases, so nothing the lender does to its account can invalidate it.
 
 ### Balance changes between signing and execution
 
@@ -70,19 +78,21 @@ This is why interest accrues by whole periods and not by the second. `max_payoff
 
 ### Events
 
-`loan_opened`, `payment_made`, `loan_repaid` and `loan_refinanced`. A refinance emits one event that carries both loan ids.
+`loan_opened`, `payment_made`, `loan_repaid`, `loan_refinanced`, `payment_held` and `payment_claimed`. A refinance emits one event that carries both loan ids.
 
 ## Consequences
 
-- **The previous lender signs nothing, but its account must be able to receive the payment.** A lender that uses a classic account (`G...`) can make its account refuse funds, which blocks both `refinance` and `repay` on that loan. With an issued asset such as USDC it can delete its trustline or lower its limit. With XLM it can place an offer to buy so much XLM that there is no room for the payment. We [reproduced this on testnet](../evidence.md#a-lender-can-still-block-its-own-account). The contract does not prevent it. A production deployment should require lenders to collect at a contract address (`C...`), whose balance has no trustline and no offers. The issuer of an asset could still freeze an address.
-- **No Mudi function moves funds into the contract**, and there is no function to take them out. Tokens that someone sends directly to the contract address are lost.
+- **A lender cannot stop a payment by making its account refuse it.** A classic account (`G...`) can do that. With an issued asset such as USDC it can delete its trustline or lower its limit. With XLM it can place an offer to buy so much XLM that there is no room for the payment. In both cases Mudi keeps the payment and the loan moves on. We [checked the XLM case on testnet](../evidence.md#a-lender-cannot-block-the-exit).
+- **The contract can hold funds.** Only `claim` takes them out, only with the signature of the lender they belong to, and it can send them to any address. Tokens that someone sends directly to the contract address are lost. The issuer of an asset could freeze the contract's address, which would stop all payments. XLM has no issuer.
 - Loan ids are sequential, and a Stellar transaction declares the entries it will write before it runs. If two loans open in the same ledger, one takes the id that both expected and the other fails without moving funds. The client simulates and signs again. A busy production deployment would need ids that do not depend on a shared counter.
 - The contract does not enforce an installment schedule. Equal monthly payments through `repay` amortize the loan as the French method does, because interest is charged on the outstanding principal and each payment covers interest first.
 
 ## Alternatives considered
 
 - **Let the new lender approve a maximum and have the contract pull the payoff with `transfer_from`.** This avoids signing again when a period ends, but leaves the contract with an open spending allowance.
-- **Hold the payoff in the contract until the previous lender claims it.** This removes the problem of a lender that cannot receive, but the contract would hold funds.
+- **Pay the lender directly and use the contract only if that fails.** The payer signs the destination of the transfer, so it would need a different signature in each case. A lender could spoil it by changing its account after the others sign.
+- **Fail when the lender cannot receive.** This was the first version. The contract never touched funds, but a lender could trap a borrower, which is the problem Mudi exists to solve.
+- **Require lenders to collect at a contract address (`C...`).** Those have no trustlines and no offers, but it would exclude most wallets.
 
 ## References
 

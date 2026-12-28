@@ -182,7 +182,7 @@ function openScene(story: Story): Scene {
   return {
     main: html`
       ${heading(`Lender A lends Ana ${amount(PRINCIPAL)}`)}
-      <p>The money goes straight to Ana. Mudi never receives or holds funds.</p>
+      <p>The money goes straight to Ana. Mudi does not keep any of it.</p>
       ${button(story, "Sign and open the loan", story.openLoan)}
     `,
     side: facts([
@@ -256,8 +256,8 @@ function reviewScene(story: Story): Scene {
     main: html`
       ${heading("Check it before Ana signs")}
       <p>
-        Everything happens together or not at all. Ana pays nothing today. Mudi never receives or
-        holds funds.
+        Everything happens together or not at all. Ana pays nothing today. If Lender A’s account
+        refused the money, Mudi would keep it for Lender A and Ana could still leave.
       </p>
       <div class="actions">
         ${button(story, "Sign and switch", story.acceptOffer)}
