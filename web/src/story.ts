@@ -1,6 +1,6 @@
 import type { Keypair } from "@stellar/stellar-sdk";
 import type { Lender } from "../../client/lender.ts";
-import { Mudi } from "../../client/mudi.ts";
+import { type Fee, Mudi, feeOn } from "../../client/mudi.ts";
 import { createLimitedAccount, createSmartAccount } from "../../client/smart-account.ts";
 import {
   BalanceChanged,
@@ -55,6 +55,9 @@ export interface LoanView {
   payoff: bigint;
 }
 
+/** The fee Lender B pays if Ana switches now. */
+export const switchFee = (payoff: bigint) => feeOn(payoff, deployment.feeBps);
+
 /** The most Ana accepts: the balance she reviewed plus one period of interest. */
 export function payoffLimit({ rateBps, outstanding, payoff }: LoanView): bigint {
   const onePeriod = outstanding * BigInt(rateBps);
@@ -77,8 +80,10 @@ export class Story {
   sentUrl: string | undefined;
   /** What Ana is paying Lender A in the current payment. */
   payment = 0n;
-  /** What Lender B paid Lender A. */
+  /** The balance Lender B paid off. */
   paidOff = 0n;
+  /** The fee it paid on top. */
+  fee: Fee = { toLender: 0n, toMudi: 0n };
   /** The contract refused a payment to the closed loan. */
   oldLoanRefused = false;
   /** How Lender B's account answered when asked for more than its limit. */
@@ -166,7 +171,12 @@ export class Story {
         payoff: sent.payoff,
       };
       this.paidOff = sent.payoff;
-      this.#receipt("Lender changed", `Lender B sent ${units(sent.payoff)} to Lender A for loan ${current.id}`, sent.hash);
+      this.fee = sent.fee;
+      this.#receipt(
+        "Lender changed",
+        `Lender B sent ${units(sent.payoff + sent.fee.toLender)} to Lender A for loan ${current.id}, and ${units(sent.fee.toMudi)} to Mudi`,
+        sent.hash,
+      );
       this.step = "closed";
     });
 

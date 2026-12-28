@@ -1,4 +1,4 @@
-import { type Keypair, type xdr, contract, scValToNative } from "@stellar/stellar-sdk";
+import { type Keypair, contract, scValToNative } from "@stellar/stellar-sdk";
 import type { Lender } from "./lender.ts";
 import { NETWORK_PASSPHRASE, RPC_URL, server } from "./network.ts";
 import {
@@ -31,6 +31,19 @@ export interface Loan {
 export interface Terms {
   rateBps: number;
   dueAt: bigint;
+}
+
+/** What the new lender pays on top of the balance, to each of the two. */
+export interface Fee {
+  toLender: bigint;
+  toMudi: bigint;
+}
+
+/** The fee on a balance, split and rounded as the contract does. */
+export function feeOn(payoff: bigint, feeBps: number): Fee {
+  const total = (payoff * BigInt(feeBps)) / 10_000n;
+  const toMudi = total / 2n;
+  return { toLender: total - toMudi, toMudi };
 }
 
 type Checked<T> = Call<contract.Result<T>>;
@@ -68,6 +81,7 @@ interface ContractMethods {
     bigint
   >;
   claim: Method<{ lender: string; to: string }, bigint>;
+  fee_bps: () => Promise<Call<number>>;
   held_amount: (args: { lender: string }) => Promise<Call<bigint>>;
   get_loan: Method<{ loan_id: bigint }, RawLoan>;
 }
@@ -145,7 +159,7 @@ export class Mudi implements Progress {
 
   /**
    * The borrower sends the transaction and the new lender signs the exact
-   * payoff. The previous lender takes no part.
+   * payoff plus the fee. The previous lender takes no part.
    */
   async refinance(
     newLender: Lender,
@@ -153,7 +167,7 @@ export class Mudi implements Progress {
     loanId: bigint,
     terms: Terms,
     maxPayoff: bigint,
-  ): Promise<Sent<bigint> & { payoff: bigint }> {
+  ): Promise<Sent<bigint> & { payoff: bigint; fee: Fee }> {
     const args = {
       new_lender: newLender.address,
       borrower: borrower.publicKey(),
@@ -165,9 +179,9 @@ export class Mudi implements Progress {
     return signAgainIfUndone(async () => {
       this.onStage("preparing");
       const call = await this.#client.refinance(args, sentBy(borrower));
-      const payoff = signedTransferAmount(call, newLender.address);
+      const { payoff, fee } = amountsToSign(call);
       try {
-        return { ...(await this.#send(call, borrower, [newLender])), payoff };
+        return { ...(await this.#send(call, borrower, [newLender])), payoff, fee };
       } catch (error) {
         const current = await this.payoff(loanId).catch(() => payoff);
         if (current !== payoff && current > 0n) throw new BalanceChanged(payoff, current);
@@ -182,6 +196,11 @@ export class Mudi implements Progress {
     const args = { lender: lender.publicKey(), to };
     const call = await this.#client.claim(args, sentBy(lender));
     return this.#send(call, lender, []);
+  }
+
+  /** The fee for moving a loan, in basis points of its balance. */
+  async feeBps(): Promise<number> {
+    return (await this.#client.fee_bps()).result;
   }
 
   /** What a lender can take with `claim`. */
@@ -216,15 +235,18 @@ function read<T>(call: Checked<T>): T {
   return call.result.unwrap();
 }
 
-/** Reads the token amount that `signer` is about to authorize in this call. */
-function signedTransferAmount<T>(call: Call<T>, signer: string): bigint {
+/**
+ * Reads what the new lender is about to sign for from the event that the
+ * simulated call published. The signature covers their exact sum, so a
+ * different balance needs a new one.
+ */
+function amountsToSign<T>(call: Call<T>): { payoff: bigint; fee: Fee } {
   requireSimulated(call);
-  const entries: xdr.SorobanAuthorizationEntry[] = call.simulation.result?.auth ?? [];
-  for (const entry of entries) {
-    const transfer = entry.rootInvocation.subInvocations[0];
-    if (transfer?.function.type !== "sorobanAuthorizedFunctionTypeContractFn") continue;
-    const [from, , amount] = transfer.function.contractFn.args.map((arg) => scValToNative(arg));
-    if (from === signer) return BigInt(amount);
+  for (const { event } of call.simulation.events) {
+    const { topics, data } = event.body.v0;
+    if (!topics[0] || scValToNative(topics[0]) !== "loan_refinanced") continue;
+    const { payoff, fee_to_lender, fee_to_mudi } = scValToNative(data);
+    return { payoff, fee: { toLender: fee_to_lender, toMudi: fee_to_mudi } };
   }
-  throw new Error("The call does not include a transfer from the new lender");
+  throw new Error("The call does not refinance a loan");
 }

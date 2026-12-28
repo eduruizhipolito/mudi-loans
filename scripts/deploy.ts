@@ -1,7 +1,8 @@
 /**
  * Deploys Mudi to testnet and records it in deployments/testnet.json.
  *
- * The deploying account is created for this run and then forgotten. It has no
+ * The deploying account and the one that receives Mudi's fees are created for
+ * this run and then forgotten, so nobody can spend those test fees. Neither has
  * power over the contract, which has no administrator and cannot be upgraded.
  */
 import { readFile, writeFile } from "node:fs/promises";
@@ -25,6 +26,7 @@ import {
 const WASM = new URL("../target/wasm32v1-none/release/mudi.wasm", import.meta.url);
 const RECORD = new URL("../deployments/testnet.json", import.meta.url);
 const PERIOD_SECONDS = 60n;
+const FEE_BPS = 200;
 
 /** OpenZeppelin's contracts stay the same between deployments of Mudi. */
 const { smartAccount } = JSON.parse(await readFile(RECORD, "utf8"));
@@ -34,7 +36,7 @@ const wasm = await readFile(WASM).catch(() => {
 });
 const wasmHash = Buffer.from(hash(wasm)).toString("hex");
 const server = new rpc.Server(RPC_URL);
-const deployer = await createFundedAccount();
+const [deployer, treasury] = await Promise.all([createFundedAccount(), createFundedAccount()]);
 const signer = contract.basicNodeSigner(deployer, NETWORK_PASSPHRASE);
 
 const upload = await server.prepareTransaction(
@@ -56,7 +58,12 @@ console.log(`Uploaded ${wasm.length} bytes, hash ${wasmHash}`);
 
 const token = Asset.native().contractId(NETWORK_PASSPHRASE);
 const deployment = await contract.Client.deploy(
-  { token, period_seconds: PERIOD_SECONDS },
+  {
+    token,
+    period_seconds: PERIOD_SECONDS,
+    fee_bps: FEE_BPS,
+    treasury: treasury.publicKey(),
+  },
   {
     wasmHash,
     networkPassphrase: NETWORK_PASSPHRASE,
@@ -78,6 +85,8 @@ const record = {
   token,
   tokenName: "XLM",
   periodSeconds: Number(PERIOD_SECONDS),
+  feeBps: FEE_BPS,
+  treasury: treasury.publicKey(),
   uploadTransaction: uploaded.hash,
   deployTransaction,
   smartAccount,

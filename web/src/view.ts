@@ -15,8 +15,10 @@ import {
   RATE_B,
   type Story,
   payoffLimit,
+  switchFee,
 } from "./story.ts";
 
+const FEE = rate(deployment.feeBps);
 const REPOSITORY = "https://github.com/eduruizhipolito/mudi-loans";
 
 const PROGRESS: Record<Busy, string> = {
@@ -100,11 +102,14 @@ function transfer(story: Story) {
       return { from: "ana", to: "lenderA", value: story.payment } as const;
     case "offer":
     case "review":
-      return { from: "lenderB", to: "lenderA", value: story.current?.payoff ?? 0n } as const;
+      return { from: "lenderB", to: "lenderA", value: paidToA(story.current?.payoff ?? 0n) } as const;
     default:
       return { from: "lenderA", to: "ana", value: PRINCIPAL } as const;
   }
 }
+
+/** Lender A gets the balance and half of the fee. */
+const paidToA = (payoff: bigint) => payoff + switchFee(payoff).toLender;
 
 function captions(story: Story) {
   const { current, previous, step } = story;
@@ -118,7 +123,7 @@ function captions(story: Story) {
   const owed = amount(current.payoff);
   if (previous) {
     return {
-      a: `Paid in full: ${amount(story.paidOff)}`,
+      a: `Paid in full, plus ${amount(story.fee.toLender)}`,
       ana: `${money(monthly(story, RATE_B))} a month over ${MONTHS} months`,
       b: `Ana owes ${owed} at ${rate(RATE_B)}`,
     };
@@ -191,7 +196,7 @@ function openScene(story: Story): Scene {
     side: facts([
       ["Payment", html`<strong>Lender A pays Ana ${amount(PRINCIPAL)}</strong>`],
       ["Rate", `${rate(RATE_A)} a year, nominal, simple interest`],
-      ["Rule", "Any lender may pay this balance and take over. Lender A accepts it now"],
+      ["Rule", `Any lender Ana chooses may pay this balance and take over. Lender A accepts it now, and would get half of a ${FEE} fee`],
       ["Lender A", "Uses a smart account. The contract checks its signature like any other"],
       ["Signatures", "Lender A and Ana"],
     ]),
@@ -250,7 +255,7 @@ function offerScene(story: Story): Scene {
       </dl>
       <p>
         <strong>${money(stay - move)} less interest.</strong> Calculated example at nominal annual
-        rates, with no fees or insurance. The contract does not enforce a monthly schedule.
+        rates, without insurance. Lender B pays the ${FEE} fee for the switch, not Ana. The contract does not enforce a monthly schedule.
       </p>
     `,
   };
@@ -260,6 +265,7 @@ function reviewScene(story: Story): Scene {
   const { current } = story;
   if (!current) return offerScene(story);
   const owed = amount(current.payoff);
+  const fee = switchFee(current.payoff);
   return {
     main: html`
       ${heading("Check it before Ana signs")}
@@ -273,7 +279,11 @@ function reviewScene(story: Story): Scene {
       </div>
     `,
     side: facts([
-      ["Payment", html`<strong>Lender B pays Lender A ${owed}</strong>`],
+      ["Payment", html`<strong>Lender B pays off the ${owed} Ana owes Lender A</strong>`],
+      [
+        "Fee",
+        `Lender B also pays ${FEE}: ${amount(fee.toLender)} to Lender A and ${amount(fee.toMudi)} to Mudi. Ana pays none of it`,
+      ],
       ["Old loan", "Closed, with nothing left to pay"],
       ["New loan", `Ana owes Lender B ${owed} at ${rate(RATE_B)}`],
       [
@@ -301,9 +311,14 @@ function closedScene(story: Story, actions: Actions): Scene {
     main: html`
       ${heading("Ana now owes Lender B, not Lender A")}
       <p>
-        Lender A received ${amount(story.paidOff)}. Loan ${story.previous?.id} closed and loan
-        ${story.current?.id} opened in the same transaction.
+        Loan ${story.previous?.id} closed and loan ${story.current?.id} opened in the same
+        transaction. Lender B paid for all of it:
       </p>
+      ${facts([
+        ["Lender A", `${amount(story.paidOff)} it was owed, plus ${amount(story.fee.toLender)} from the fee`],
+        ["Mudi", `${amount(story.fee.toMudi)}, the other half of the ${FEE} fee`],
+        ["Ana", "No fee. She owes the same balance at a lower rate"],
+      ])}
       ${story.oldLoanRefused
         ? html`<div class="notice" role="alert">
             <strong>Rejected. No money moved.</strong>
@@ -325,8 +340,8 @@ function extraLoan(story: Story) {
     case "refused":
       return html`<div class="notice" role="alert">
         <strong>Lender B’s own account refused.</strong>
-        It already paid ${amount(story.paidOff)} today, and ${amount(EXTRA_LOAN)} more would go over its
-        limit of ${amount(LIMIT_B)}. Mudi did not decide this. No money moved.
+        It already paid ${amount(story.paidOff + story.fee.toLender + story.fee.toMudi)} today, and
+        ${amount(EXTRA_LOAN)} more would go over its limit of ${amount(LIMIT_B)}. Mudi did not decide this. No money moved.
       </div>`;
     case "opened":
       return html`<div class="notice" role="alert">
