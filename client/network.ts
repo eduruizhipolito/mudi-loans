@@ -1,4 +1,4 @@
-import { Keypair, Networks, rpc, type Transaction, type FeeBumpTransaction } from "@stellar/stellar-sdk";
+import { Asset, Keypair, Networks, rpc, type Transaction, type FeeBumpTransaction } from "@stellar/stellar-sdk";
 
 export const RPC_URL = "https://soroban-testnet.stellar.org";
 export const NETWORK_PASSPHRASE = Networks.TESTNET;
@@ -75,14 +75,32 @@ export const server: rpc.Server = new PatientServer(RPC_URL, { timeout: REQUEST_
 /** Creates a throwaway account with 10,000 test XLM. The key stays in memory. */
 export async function createFundedAccount(): Promise<Keypair> {
   const account = Keypair.random();
-  const url = `${FRIENDBOT_URL}?addr=${account.publicKey()}`;
+  await askFriendbot(account.publicKey(), () => server.getAccount(account.publicKey()));
+  return account;
+}
+
+/** Gives 10,000 test XLM to a contract. */
+export async function fundContract(address: string): Promise<void> {
+  await askFriendbot(address, async () => {
+    const { balanceEntry } = await server.getAssetBalance(address, Asset.native(), NETWORK_PASSPHRASE);
+    if (!balanceEntry) throw new Error("Not funded yet");
+  });
+}
+
+/** `requireFunds` fails while the address has no funds. */
+async function askFriendbot(address: string, requireFunds: () => Promise<unknown>) {
+  const url = `${FRIENDBOT_URL}?addr=${address}`;
   for (let attempt = 1; ; attempt++) {
     const response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }).catch(
       () => undefined,
     );
-    if (response?.ok) return account;
+    if (response?.ok) return;
     // Friendbot may have funded it even though its answer was lost.
-    if (await exists(account.publicKey())) return account;
+    const funded = await requireFunds().then(
+      () => true,
+      () => false,
+    );
+    if (funded) return;
     if (attempt === 4) {
       throw new Error(
         `Friendbot could not fund a test account (${response?.status ?? "no response"}). Try again in a minute.`,
@@ -91,9 +109,3 @@ export async function createFundedAccount(): Promise<Keypair> {
     await pause(1_000 * 2 ** attempt);
   }
 }
-
-const exists = (address: string) =>
-  server.getAccount(address).then(
-    () => true,
-    () => false,
-  );

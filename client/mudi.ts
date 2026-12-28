@@ -1,18 +1,17 @@
+import { type Keypair, type xdr, contract, scValToNative } from "@stellar/stellar-sdk";
+import type { Lender } from "./lender.ts";
+import { NETWORK_PASSPHRASE, RPC_URL, server } from "./network.ts";
 import {
-  Address,
-  type Keypair,
-  TransactionBuilder,
-  type xdr,
-  contract,
-  rpc,
-  scValToNative,
-} from "@stellar/stellar-sdk";
-import { MAX_FEE, NETWORK_PASSPHRASE, RPC_URL, server } from "./network.ts";
-
-/** Ledgers a signature stays valid for: about 5 minutes. */
-const SIGNATURE_LEDGERS = 60;
-/** After this, a transaction that was not included can no longer run. */
-const SECONDS_TO_CONFIRM = 60;
+  BalanceChanged,
+  type Call,
+  FailedOnNetwork,
+  type Progress,
+  type Sent,
+  type Stage,
+  requireSimulated,
+  sendCall,
+  sentBy,
+} from "./transactions.ts";
 
 export type LoanStatus = "Active" | "Repaid" | "Refinanced";
 
@@ -34,102 +33,8 @@ export interface Terms {
   dueAt: bigint;
 }
 
-/** What a call is doing right now, in order. */
-export type Stage = "preparing" | "signing" | "sending";
-
-export interface Sent<T> {
-  result: T;
-  hash: string;
-}
-
-/** Names of the contract's own errors, in the order of their codes. */
-const ERROR_NAMES = [
-  "InvalidPeriod",
-  "InvalidAmount",
-  "InvalidRate",
-  "InvalidDueDate",
-  "SameParty",
-  "SameLender",
-  "LoanNotFound",
-  "LoanNotActive",
-  "NotBorrower",
-  "Overpayment",
-  "PayoffExceedsMax",
-  "Overflow",
-  "NothingToClaim",
-  "InvalidRecipient",
-] as const;
-
-export type ContractErrorName = (typeof ERROR_NAMES)[number];
-
-/** The call was refused during simulation, so no transaction exists. */
-export class RejectedInSimulation extends Error {
-  /** Missing when the refusal is not one of Mudi's own errors. */
-  readonly reason: ContractErrorName | undefined;
-
-  constructor(detail: string, reason?: ContractErrorName) {
-    super(reason ?? detail.split("\n")[0]);
-    this.name = "RejectedInSimulation";
-    this.reason = reason;
-  }
-}
-
-/**
- * The asset refused the transfer: the payer has too little, or the receiver
- * cannot take that much.
- */
-export class TransferRefused extends RejectedInSimulation {
-  constructor() {
-    super("The asset refused the transfer");
-    this.name = "TransferRefused";
-  }
-}
-
-/** The balance moved after the new lender signed. Nothing was paid. */
-export class BalanceChanged extends Error {
-  readonly signed: bigint;
-  readonly current: bigint;
-
-  constructor(signed: bigint, current: bigint) {
-    super("The balance changed after it was signed");
-    this.name = "BalanceChanged";
-    this.signed = signed;
-    this.current = current;
-  }
-}
-
-/** The network ran the transaction and undid it. Only the fee was charged. */
-export class FailedOnNetwork extends Error {
-  readonly hash: string;
-
-  constructor(hash: string) {
-    super("The network rejected the transaction");
-    this.name = "FailedOnNetwork";
-    this.hash = hash;
-  }
-}
-
-/** The network did not take the transaction, so nothing changed. */
-export class NotAccepted extends Error {
-  constructor() {
-    super("The network did not accept the transaction");
-    this.name = "NotAccepted";
-  }
-}
-
-/** The transaction was sent and its outcome is not known yet. */
-export class Unconfirmed extends Error {
-  readonly hash: string;
-
-  constructor(hash: string) {
-    super("The network did not confirm the transaction in time");
-    this.name = "Unconfirmed";
-    this.hash = hash;
-  }
-}
-
-type Call<T> = contract.AssembledTransaction<contract.Result<T>>;
-type Method<Args, T> = (args: Args, options?: contract.MethodOptions) => Promise<Call<T>>;
+type Checked<T> = Call<contract.Result<T>>;
+type Method<Args, T> = (args: Args, options?: contract.MethodOptions) => Promise<Checked<T>>;
 
 interface RawLoan {
   lender: string;
@@ -163,11 +68,11 @@ interface ContractMethods {
     bigint
   >;
   claim: Method<{ lender: string; to: string }, bigint>;
-  held_amount: (args: { lender: string }) => Promise<contract.AssembledTransaction<bigint>>;
+  held_amount: (args: { lender: string }) => Promise<Call<bigint>>;
   get_loan: Method<{ loan_id: bigint }, RawLoan>;
 }
 
-export class Mudi {
+export class Mudi implements Progress {
   readonly #client: ContractMethods;
   /** Called as each transaction moves forward. */
   onStage: (stage: Stage) => void = () => {};
@@ -210,13 +115,13 @@ export class Mudi {
 
   /** The borrower sends the transaction. The lender signs its part of it. */
   async openLoan(
-    lender: Keypair,
+    lender: Lender,
     borrower: Keypair,
     principal: bigint,
     terms: Terms,
   ): Promise<Sent<bigint>> {
     const args = {
-      lender: lender.publicKey(),
+      lender: lender.address,
       borrower: borrower.publicKey(),
       principal,
       rate_bps: terms.rateBps,
@@ -243,14 +148,14 @@ export class Mudi {
    * payoff. The previous lender takes no part.
    */
   async refinance(
-    newLender: Keypair,
+    newLender: Lender,
     borrower: Keypair,
     loanId: bigint,
     terms: Terms,
     maxPayoff: bigint,
   ): Promise<Sent<bigint> & { payoff: bigint }> {
     const args = {
-      new_lender: newLender.publicKey(),
+      new_lender: newLender.address,
       borrower: borrower.publicKey(),
       loan_id: loanId,
       new_rate_bps: terms.rateBps,
@@ -260,7 +165,7 @@ export class Mudi {
     return signAgainIfUndone(async () => {
       this.onStage("preparing");
       const call = await this.#client.refinance(args, sentBy(borrower));
-      const payoff = signedTransferAmount(call, newLender.publicKey());
+      const payoff = signedTransferAmount(call, newLender.address);
       try {
         return { ...(await this.#send(call, borrower, [newLender])), payoff };
       } catch (error) {
@@ -271,7 +176,7 @@ export class Mudi {
     });
   }
 
-  /** Takes the payments the lender's account refused, to the address it picks. */
+  /** Takes the payments a classic account refused, to the address it picks. */
   async claim(lender: Keypair, to: string): Promise<Sent<bigint>> {
     this.onStage("preparing");
     const args = { lender: lender.publicKey(), to };
@@ -284,39 +189,9 @@ export class Mudi {
     return (await this.#client.held_amount({ lender })).result;
   }
 
-  async #send<T>(call: Call<T>, sender: Keypair, others: Keypair[]): Promise<Sent<T>> {
-    requireSimulated(call);
-    this.onStage("signing");
-    const expiration = call.simulation.latestLedger + SIGNATURE_LEDGERS;
-    for (const signer of others) {
-      const { signAuthEntry } = contract.basicNodeSigner(signer, NETWORK_PASSPHRASE);
-      await call.signAuthEntries({ address: signer.publicKey(), signAuthEntry, expiration });
-    }
-    if (others.length > 0) {
-      // Checks the signatures against the current balance before paying a fee.
-      await call.simulate();
-      requireSimulated(call);
-    }
-    const { signTransaction } = contract.basicNodeSigner(sender, NETWORK_PASSPHRASE);
-    let hash = "";
-    const sent = await call
-      .signAndSend({
-        signTransaction: async (transaction, options) => {
-          const signed = await signTransaction(transaction, options);
-          hash = hex(TransactionBuilder.fromXDR(signed.signedTxXdr, NETWORK_PASSPHRASE).hash());
-          this.onStage("sending");
-          return signed;
-        },
-        watcher: { onSubmitted: () => this.onSubmitted(hash) },
-      })
-      .catch((error: unknown) => {
-        if (error instanceof contract.SentTransaction.Errors.SendFailed) throw new NotAccepted();
-        throw hash ? new Unconfirmed(hash) : error;
-      });
-    if (sent.getTransactionResponse?.status === rpc.Api.GetTransactionStatus.FAILED) {
-      throw new FailedOnNetwork(hash);
-    }
-    return { result: sent.result.unwrap(), hash };
+  async #send<T>(call: Checked<T>, sender: Keypair, lenders: Lender[]): Promise<Sent<T>> {
+    const { result, hash } = await sendCall(call, sender, lenders, this);
+    return { result: result.unwrap(), hash };
   }
 }
 
@@ -336,47 +211,9 @@ async function signAgainIfUndone<T>(attempt: () => Promise<T>): Promise<T> {
   }
 }
 
-const sentBy = (account: Keypair): contract.MethodOptions => ({
-  publicKey: account.publicKey(),
-  fee: MAX_FEE,
-  timeoutInSeconds: SECONDS_TO_CONFIRM,
-});
-
-const hex = (bytes: Uint8Array) =>
-  Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
-
-function read<T>(call: Call<T>): T {
+function read<T>(call: Checked<T>): T {
   requireSimulated(call);
   return call.result.unwrap();
-}
-
-function requireSimulated<T>(call: Call<T>): asserts call is Call<T> & {
-  simulation: rpc.Api.SimulateTransactionSuccessResponse;
-} {
-  const { simulation } = call;
-  if (!simulation) throw new Error("The call was not simulated");
-  if (rpc.Api.isSimulationError(simulation)) {
-    throw rejection(simulation, call.options.contractId);
-  }
-}
-
-/**
- * Error codes repeat between contracts: 10 is Overpayment in Mudi and a balance
- * problem in the asset. The first error event tells which contract raised it.
- */
-function rejection(
-  { error, events }: rpc.Api.SimulateTransactionErrorResponse,
-  mudiId: string,
-): RejectedInSimulation {
-  const code = /Error\(Contract, #(\d+)\)/.exec(error)?.[1];
-  if (!code) return new RejectedInSimulation(error);
-  const first = events.find(({ event }) => {
-    const [topic] = event.body.v0.topics;
-    return topic !== undefined && scValToNative(topic) === "error";
-  });
-  const source = first?.event.contractId;
-  if (source && Address.contract(source.value).toString() !== mudiId) return new TransferRefused();
-  return new RejectedInSimulation(error, ERROR_NAMES[Number(code) - 1]);
 }
 
 /** Reads the token amount that `signer` is about to authorize in this call. */

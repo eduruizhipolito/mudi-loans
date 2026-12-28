@@ -6,6 +6,7 @@ import { MONTHS, installments } from "./compare.ts";
 import { amount, money, rate, shortAddress, toNumber } from "./format.ts";
 import {
   type Busy,
+  LIMIT_B,
   MAX_PAYMENT,
   MIN_PAYMENT,
   PRINCIPAL,
@@ -18,7 +19,8 @@ import {
 const REPOSITORY = "https://github.com/eduruizhipolito/mudi-loans";
 
 const PROGRESS: Record<Busy, string> = {
-  funding: "Creating three test accounts…",
+  funding: "Creating the accounts of Ana and Lender A…",
+  limiting: "Lender B is putting a daily limit on its account…",
   preparing: "Preparing the transaction…",
   signing: "Waiting for the signatures…",
   sending: "Signed. Sending the payment and waiting for Stellar to confirm…",
@@ -158,7 +160,7 @@ function startScene(story: Story): Scene {
       ${heading("Leave your loan without asking your lender")}
       <p>
         Ana’s balance lives in a Stellar contract. A lender with a better rate can pay it and take
-        over in one transaction. You sign for all three people.
+        over in one transaction. You sign for all three people. Both lenders use smart accounts.
       </p>
       ${button(story, "Create the test accounts", story.begin)}
     `,
@@ -168,7 +170,7 @@ function startScene(story: Story): Scene {
         <li>Lend ${amount(PRINCIPAL)} to Ana as Lender A</li>
         <li>Pay part of it as Ana</li>
         <li>Move the loan to Lender B at a lower rate</li>
-        <li>Try to pay the old loan</li>
+        <li>Try to pay the old loan, and to borrow more than Lender B’s limit</li>
       </ol>
       <p class="quiet">
         The accounts are new and hold test funds. Their keys stay in this tab, so reloading starts
@@ -189,6 +191,7 @@ function openScene(story: Story): Scene {
       ["Payment", html`<strong>Lender A pays Ana ${amount(PRINCIPAL)}</strong>`],
       ["Rate", `${rate(RATE_A)} a year, nominal, simple interest`],
       ["Rule", "Any lender may pay this balance and take over. Lender A accepts it now"],
+      ["Lender A", "Uses a smart account. The contract checks its signature like any other"],
       ["Signatures", "Lender A and Ana"],
     ]),
   };
@@ -268,6 +271,10 @@ function reviewScene(story: Story): Scene {
       ["Payment", html`<strong>Lender B pays Lender A ${owed}</strong>`],
       ["Old loan", "Closed, with nothing left to pay"],
       ["New loan", `Ana owes Lender B ${owed} at ${rate(RATE_B)}`],
+      [
+        "Lender B",
+        `Uses a smart account. The key it signs with can pay up to ${amount(LIMIT_B)} a day`,
+      ],
       ["Monthly", `${money(monthly(story, RATE_B))} instead of ${money(monthly(story, RATE_A))}`],
       [
         "Safety limit",
@@ -301,7 +308,16 @@ function closedScene(story: Story, actions: Actions): Scene {
         : button(story, "Try to pay the old loan", story.tryOldLoan)}
       <button class="secondary flush" type="button" @click=${actions.restart}>Start over</button>
     `,
-    side: signatures(true),
+    side: html`
+      ${signatures(true)}
+      ${story.extraLoanRefused
+        ? html`<div class="notice" role="alert">
+            <strong>Lender B’s own account refused.</strong>
+            It already paid ${amount(story.paidOff)} today, and ${amount(PRINCIPAL)} more would go over
+            its limit of ${amount(LIMIT_B)}. Mudi did not decide this. No money moved.
+          </div>`
+        : button(story, `Ask Lender B for ${amount(PRINCIPAL)} more`, story.askForMore)}
+    `,
   };
 }
 
@@ -368,11 +384,15 @@ function receipts({ receipts: list }: Story) {
 const explorerLink = (url: string) =>
   html`<a href=${url} target="_blank" rel="noopener">See the transaction</a>`;
 
+const smartAccountLink = (name: string, address: string) =>
+  html`<a href=${contractUrl(address)} target="_blank" rel="noopener"
+    >${name} <span translate="no">${shortAddress(address)}</span></a
+  >`;
+
 function footer(story: Story) {
-  const people = (["ana", "lenderA", "lenderB"] as const).flatMap((person) => {
-    const address = story.address(person);
-    return address ? [shortAddress(address)] : [];
-  });
+  const ana = story.address("ana");
+  const lenderA = story.address("lenderA");
+  const lenderB = story.address("lenderB");
   return html`
     <footer class="quiet">
       <span>Unaudited demo.</span>
@@ -380,9 +400,9 @@ function footer(story: Story) {
         >Contract <span translate="no">${shortAddress(deployment.contractId)}</span></a
       >
       <a href=${REPOSITORY} target="_blank" rel="noopener">Source code</a>
-      ${people.length
-        ? html`<span translate="no">Ana ${people[0]}, Lender A ${people[1]}, Lender B ${people[2]}</span>`
-        : nothing}
+      ${ana ? html`<span>Ana <span translate="no">${shortAddress(ana)}</span></span>` : nothing}
+      ${lenderA ? smartAccountLink("Lender A", lenderA) : nothing}
+      ${lenderB ? smartAccountLink("Lender B", lenderB) : nothing}
     </footer>
   `;
 }

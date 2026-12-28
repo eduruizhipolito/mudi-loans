@@ -1,14 +1,17 @@
 import type { Keypair } from "@stellar/stellar-sdk";
+import type { Lender } from "../../client/lender.ts";
+import { Mudi } from "../../client/mudi.ts";
+import { createLimitedAccount, createSmartAccount } from "../../client/smart-account.ts";
 import {
   BalanceChanged,
   FailedOnNetwork,
-  Mudi,
+  LimitExceeded,
   NotAccepted,
   RejectedInSimulation,
   type Stage,
   TransferRefused,
   Unconfirmed,
-} from "../../client/mudi.ts";
+} from "../../client/transactions.ts";
 import { UNIT, createFundedAccount, transactionUrl } from "../../client/network.ts";
 import deployment from "../../deployments/testnet.json";
 import { units } from "./format.ts";
@@ -17,7 +20,12 @@ export const PRINCIPAL = 5_000n * UNIT;
 export const RATE_A = 4_000;
 export const RATE_B = 2_500;
 export const MIN_PAYMENT = 1;
-export const MAX_PAYMENT = 4_000;
+export const MAX_PAYMENT = 3_500;
+/**
+ * What Lender B's account lets its lending key pay in a day. It covers the
+ * balance it takes over, but not a second loan of the same size.
+ */
+export const LIMIT_B = 6_000n * UNIT;
 const PERIODS_UNTIL_DUE = 730;
 /** Basis points times periods in a year, as in the contract. */
 const INTEREST_DENOMINATOR = 10_000n * 365n;
@@ -51,7 +59,7 @@ export function payoffLimit({ rateBps, outstanding, payoff }: LoanView): bigint 
   return payoff + (onePeriod + INTEREST_DENOMINATOR - 1n) / INTEREST_DENOMINATOR;
 }
 
-export type Busy = Stage | "funding" | "checking";
+export type Busy = Stage | "funding" | "limiting" | "checking";
 
 /**
  * Everything the page shows, and the only place that changes it.
@@ -71,19 +79,25 @@ export class Story {
   paidOff = 0n;
   /** The contract refused a payment to the closed loan. */
   oldLoanRefused = false;
+  /** Lender B's account refused to lend more than its limit. */
+  extraLoanRefused = false;
   current: LoanView | undefined;
   previous: LoanView | undefined;
   readonly receipts: Receipt[] = [];
   readonly #onChange: () => void;
   #mudi: Mudi | undefined;
-  #accounts: Record<Person, Keypair> | undefined;
+  #accounts: { ana: Keypair; lenderA: Lender } | undefined;
+  #lenderB: Lender | undefined;
+  /** Lender B sets up its account while Ana deals with Lender A. */
+  #settingUpB: Promise<Lender> | undefined;
 
   constructor(onChange: () => void) {
     this.#onChange = onChange;
   }
 
   address(person: Person): string | undefined {
-    return this.#accounts?.[person].publicKey();
+    if (person === "ana") return this.#accounts?.ana.publicKey();
+    return (person === "lenderA" ? this.#accounts?.lenderA : this.#lenderB)?.address;
   }
 
   review = () => this.#goTo("review");
@@ -91,16 +105,16 @@ export class Story {
 
   begin = () =>
     this.#run("funding", async () => {
-      const [mudi, ana, lenderA, lenderB] = await Promise.all([
+      const [mudi, ana, lenderA] = await Promise.all([
         Mudi.connect(deployment.contractId),
         createFundedAccount(),
-        createFundedAccount(),
-        createFundedAccount(),
+        createSmartAccount(),
       ]);
       mudi.onStage = (stage) => this.#set({ busy: stage, sentUrl: undefined });
       mudi.onSubmitted = (hash) => this.#set({ sentUrl: transactionUrl(hash) });
       this.#mudi = mudi;
-      this.#accounts = { ana, lenderA, lenderB };
+      this.#accounts = { ana, lenderA };
+      this.#setUpB().catch(() => {});
       this.step = "open";
     });
 
@@ -128,7 +142,9 @@ export class Story {
 
   acceptOffer = () =>
     this.#run("preparing", async () => {
-      const { mudi, ana, lenderB, current } = this.#ready();
+      const { mudi, ana, current } = this.#ready();
+      if (!this.#lenderB) this.#set({ busy: "limiting" });
+      const lenderB = await this.#setUpB();
       const reviewed = current.payoff;
       const limit = payoffLimit(current);
       const sent = await mudi
@@ -165,6 +181,34 @@ export class Story {
         this.oldLoanRefused = true;
       }
     });
+
+  askForMore = () =>
+    this.#run("checking", async () => {
+      const { mudi, ana } = this.#ready();
+      const terms = { rateBps: RATE_B, dueAt: dueDate() };
+      try {
+        await mudi.openLoan(await this.#setUpB(), ana, PRINCIPAL, terms);
+      } catch (error) {
+        if (!(error instanceof LimitExceeded)) throw error;
+        this.extraLoanRefused = true;
+      }
+    });
+
+  /** Starts once. After a failure, the next call starts again. */
+  #setUpB(): Promise<Lender> {
+    this.#settingUpB ??= createLimitedAccount(LIMIT_B).then(
+      (lender) => {
+        this.#lenderB = lender;
+        this.#onChange();
+        return lender;
+      },
+      (cause: unknown) => {
+        this.#settingUpB = undefined;
+        throw new Error("Lender B's account is not ready", { cause });
+      },
+    );
+    return this.#settingUpB;
+  }
 
   /** Reads the balance again. Keeps the last one if the network is busy. */
   refresh = async () => {
@@ -230,11 +274,25 @@ function dueDate(): bigint {
 
 /** Every message says whether money moved and what to do next. */
 function explain(error: unknown, during: Busy): Notice {
+  if (during === "funding") {
+    return {
+      tone: "problem",
+      title: "The test accounts could not be created",
+      detail: "No loan exists yet. Wait a minute and try again.",
+    };
+  }
   if (error instanceof BalanceChanged) {
     return {
       tone: "attention",
       title: "The balance changed before the payment went through",
       detail: `It went from ${units(error.signed)} to ${units(error.current)}. Nothing was paid. Check the new amount and accept again.`,
+    };
+  }
+  if (error instanceof LimitExceeded) {
+    return {
+      tone: "problem",
+      title: "Lender B's account refused this",
+      detail: `It is over its limit of ${units(LIMIT_B)} a day. No money moved.`,
     };
   }
   if (error instanceof TransferRefused) {
@@ -273,13 +331,6 @@ function explain(error: unknown, during: Busy): Notice {
       tone: "problem",
       title: "Stellar did not accept the transaction",
       detail: "Nothing changed and no money moved. You can try again.",
-    };
-  }
-  if (during === "funding") {
-    return {
-      tone: "problem",
-      title: "The test accounts could not be created",
-      detail: "No loan exists yet. Wait a minute and try again.",
     };
   }
   return {

@@ -26,6 +26,9 @@ const WASM = new URL("../target/wasm32v1-none/release/mudi.wasm", import.meta.ur
 const RECORD = new URL("../deployments/testnet.json", import.meta.url);
 const PERIOD_SECONDS = 60n;
 
+/** OpenZeppelin's contracts stay the same between deployments of Mudi. */
+const { smartAccount } = JSON.parse(await readFile(RECORD, "utf8"));
+
 const wasm = await readFile(WASM).catch(() => {
   throw new Error("Build the contract first: stellar contract build");
 });
@@ -77,6 +80,7 @@ const record = {
   periodSeconds: Number(PERIOD_SECONDS),
   uploadTransaction: uploaded.hash,
   deployTransaction,
+  smartAccount,
 };
 await writeFile(RECORD, `${JSON.stringify(record, null, 2)}\n`);
 console.log(`Contract ${contractUrl(contractId)}`);

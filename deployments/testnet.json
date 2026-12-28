@@ -6,5 +6,10 @@
   "tokenName": "XLM",
   "periodSeconds": 60,
   "uploadTransaction": "a10f908d731c66d010dad12e9f8e5c293668d976c5d55de53af8fb83a82722ac",
-  "deployTransaction": "b349d9d1cd44a1c1421c0cecc7a842dc60815fb07ec6d5157903382bfe372cd6"
+  "deployTransaction": "b349d9d1cd44a1c1421c0cecc7a842dc60815fb07ec6d5157903382bfe372cd6",
+  "smartAccount": {
+    "wasmHash": "c514d35ea67eaea9bfc1fb3327854c0c06111bc1ddebd4fe217c504c1004b9e1",
+    "ed25519Verifier": "CAAVTMCBXEIBPR64EAASKFXERVPYFZA2JYP5A3BG6PESWEFUJX5IHKN4",
+    "spendingLimitPolicy": "CC3CEYQAP6NPNFIYSWL5MVZRCPJZGWX4XO7WDEJOUVGO2FZX5OONYPA5"
+  }
 }

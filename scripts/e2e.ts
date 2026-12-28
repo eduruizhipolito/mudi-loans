@@ -15,7 +15,8 @@ import {
   rpc,
 } from "@stellar/stellar-sdk";
 import deployment from "../deployments/testnet.json" with { type: "json" };
-import { BalanceChanged, type ContractErrorName, Mudi, RejectedInSimulation } from "../client/mudi.ts";
+import { classicAccount } from "../client/lender.ts";
+import { Mudi } from "../client/mudi.ts";
 import {
   MAX_FEE,
   NETWORK_PASSPHRASE,
@@ -27,10 +28,19 @@ import {
   server,
   transactionUrl,
 } from "../client/network.ts";
+import { createLimitedAccount, createSmartAccount } from "../client/smart-account.ts";
+import {
+  BalanceChanged,
+  type ContractErrorName,
+  LimitExceeded,
+  RejectedInSimulation,
+} from "../client/transactions.ts";
 
 const { contractId, token, periodSeconds } = deployment;
 const PRINCIPAL = 5_000n * UNIT;
 const PAYMENT = 1_000n * UNIT;
+/** Enough for the two balances lender B takes over, and not for 5,000 more. */
+const DAILY_LIMIT = 6_000n * UNIT;
 
 const xlm = (amount: bigint) => `${(Number(amount) / Number(UNIT)).toFixed(7)} XLM`;
 const step = (text: string, hash?: string) =>
@@ -73,20 +83,22 @@ console.log(`Mudi end to end on testnet\n${contractUrl(contractId)}\n`);
 const [mudi, ana, lenderA, lenderB, lenderC] = await Promise.all([
   Mudi.connect(contractId),
   createFundedAccount(),
-  createFundedAccount(),
-  createFundedAccount(),
+  createSmartAccount(),
+  createLimitedAccount(DAILY_LIMIT),
   createFundedAccount(),
 ]);
-const people = { ana, lenderA, lenderB, lenderC };
-for (const [name, account] of Object.entries(people)) step(`${name}: ${account.publicKey()}`);
 const id = (account: Keypair) => account.publicKey();
+step(`Ana: ${id(ana)}`);
+step(`Lender A, a smart account: ${lenderA.address}`);
+step(`Lender B, a smart account that pays up to ${xlm(DAILY_LIMIT)} a day: ${lenderB.address}`);
+step(`Lender C, a classic account: ${id(lenderC)}`);
 const dueAt = BigInt(Math.floor(Date.now() / 1_000) + 730 * periodSeconds);
 
 console.log("\n1. Lender A lends Ana 5,000 at 40%");
-const beforeLoan = await balance(id(lenderA));
+const beforeLoan = await balance(lenderA.address);
 const opened = await mudi.openLoan(lenderA, ana, PRINCIPAL, { rateBps: 4_000, dueAt });
 const oldLoan = opened.result;
-assert.equal(beforeLoan - (await balance(id(lenderA))), PRINCIPAL);
+assert.equal(beforeLoan - (await balance(lenderA.address)), PRINCIPAL);
 step(`Loan ${oldLoan} opened, ${xlm(PRINCIPAL)} went straight to Ana`, opened.hash);
 
 console.log("\n2. Interest accrues and Ana pays part of the loan");
@@ -106,24 +118,24 @@ await rejected(
   "PayoffExceedsMax",
   mudi.refinance(lenderB, ana, oldLoan, offer, 1n),
 );
-const beforeRefinance = await balance(id(lenderA));
+const beforeRefinance = await balance(lenderA.address);
 const refinanced = await withFreshBalance(() =>
   mudi.refinance(lenderB, ana, oldLoan, offer, PRINCIPAL),
 );
 const newLoan = refinanced.result;
-assert.equal((await balance(id(lenderA))) - beforeRefinance, refinanced.payoff);
-assert.equal(await mudi.heldAmount(id(lenderA)), 0n);
+assert.equal((await balance(lenderA.address)) - beforeRefinance, refinanced.payoff);
+assert.equal(await mudi.heldAmount(lenderA.address), 0n);
 step(`Lender A received ${xlm(refinanced.payoff)} and loan ${newLoan} opened`, refinanced.hash);
 
 const signers = await signersOf(refinanced.hash);
-assert.deepEqual(new Set(signers), new Set([id(ana), id(lenderB)]));
+assert.deepEqual(new Set(signers), new Set([id(ana), lenderB.address]));
 step("Signed by Ana and lender B only. Lender A signed nothing.");
 
 const [before, after] = await Promise.all([mudi.loan(oldLoan), mudi.loan(newLoan)]);
 assert.equal(before.status, "Refinanced");
 assert.equal(await mudi.payoff(oldLoan), 0n);
 assert.equal(after.status, "Active");
-assert.equal(after.lender, id(lenderB));
+assert.equal(after.lender, lenderB.address);
 assert.equal(after.principal, refinanced.payoff);
 assert.equal(after.previousLoanId, oldLoan);
 step(`Loan ${oldLoan} is closed. Loan ${newLoan} points back to it.`);
@@ -136,8 +148,16 @@ await rejected(
   mudi.refinance(lenderB, ana, oldLoan, offer, PRINCIPAL),
 );
 
-console.log("\n5. Lender C makes its account refuse payments, and Ana leaves anyway");
-const trap = await mudi.openLoan(lenderC, ana, PAYMENT, { rateBps: 4_000, dueAt });
+console.log("\n5. Lender B's own account limits what it lends");
+const tooMuch = await mudi.openLoan(lenderB, ana, PRINCIPAL, offer).then(
+  () => assert.fail("Lender B went over its limit"),
+  (error: unknown) => error,
+);
+assert(tooMuch instanceof LimitExceeded, String(tooMuch));
+step(`Refused: ${xlm(PRINCIPAL)} more in the same day. Stopped in simulation.`);
+
+console.log("\n6. Lender C makes its account refuse payments, and Ana leaves anyway");
+const trap = await mudi.openLoan(classicAccount(lenderC), ana, PAYMENT, { rateBps: 4_000, dueAt });
 step(`Loan ${trap.result} opened with lender C, ${xlm(PAYMENT)}`, trap.hash);
 step("Lender C offers to buy so much XLM that its payments do not fit", await refusePayments(lenderC));
 const blockedBalance = await balance(id(lenderC));
@@ -152,16 +172,16 @@ const held = smallPayment + escaped.payoff;
 assert.equal(await mudi.heldAmount(id(lenderC)), held);
 assert.equal(await balance(id(lenderC)), blockedBalance);
 assert.equal(await mudi.payoff(trap.result), 0n);
-assert.equal((await mudi.loan(escaped.result)).lender, id(lenderB));
+assert.equal((await mudi.loan(escaped.result)).lender, lenderB.address);
 step(`Loan ${trap.result} closed and loan ${escaped.result} opened with lender B`, escaped.hash);
 
-const beforeClaim = await balance(id(lenderA));
-const claimed = await mudi.claim(lenderC, id(lenderA));
+const beforeClaim = await balance(lenderA.address);
+const claimed = await mudi.claim(lenderC, lenderA.address);
 assert.equal(claimed.result, held);
-assert.equal((await balance(id(lenderA))) - beforeClaim, held);
+assert.equal((await balance(lenderA.address)) - beforeClaim, held);
 assert.equal(await mudi.heldAmount(id(lenderC)), 0n);
 step(`Lender C sent the ${xlm(held)} it was owed to another account`, claimed.hash);
-await rejected("claiming twice", "NothingToClaim", mudi.claim(lenderC, id(lenderA)));
+await rejected("claiming twice", "NothingToClaim", mudi.claim(lenderC, lenderA.address));
 
 console.log("\nAll checks passed.");
 
