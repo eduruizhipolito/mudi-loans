@@ -165,12 +165,16 @@ impl Mudi {
     /// Sends a lender the payments its account refused, to the address it picks.
     pub fn claim(env: Env, lender: Address, to: Address) -> Result<i128, Error> {
         lender.require_auth();
+        let mudi = env.current_contract_address();
+        if to == mudi {
+            return Err(Error::InvalidRecipient);
+        }
         let amount = storage::held(&env, &lender);
         if amount == 0 {
             return Err(Error::NothingToClaim);
         }
         storage::clear_held(&env, &lender);
-        pay(&env, &env.current_contract_address(), &to, amount);
+        pay(&env, &mudi, &to, amount);
 
         PaymentClaimed { lender, to, amount }.publish(&env);
         Ok(amount)
@@ -256,9 +260,8 @@ fn active_loan(env: &Env, loan_id: u64, borrower: &Address) -> Result<Loan, Erro
 /// refuses the money, Mudi keeps it for that lender instead of failing, so a
 /// lender cannot trap a borrower by making its account unable to receive.
 ///
-/// The payer always signs a transfer to Mudi. Paying the lender directly would
-/// need a different signature when the account refuses, and a lender could
-/// spoil it by changing its account after the others sign.
+/// The payer always signs a transfer to Mudi. If it signed one to the lender,
+/// a refusal would need a different signature.
 fn pay_lender(
     env: &Env,
     loan_id: u64,

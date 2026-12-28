@@ -137,6 +137,19 @@ fn the_same_signatures_work_whether_or_not_the_lender_can_receive() {
 }
 
 #[test]
+fn a_claim_cannot_send_the_money_back_to_mudi() {
+    let s = Setup::new();
+    let loan_id = s.open_default();
+    s.set_can_receive(&s.lender_a, false);
+    s.refinance(&Refinance::by_lender_b(&s, loan_id));
+
+    let result = claim(&s, &s.lender_a, &s.mudi.address);
+
+    assert_eq!(result.unwrap_err().unwrap(), Error::InvalidRecipient);
+    assert_eq!(s.mudi.held_amount(&s.lender_a), PRINCIPAL);
+}
+
+#[test]
 fn a_payer_without_funds_leaves_nothing_held() {
     let s = Setup::new();
     let loan_id = s.open_default();

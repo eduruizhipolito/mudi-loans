@@ -57,6 +57,7 @@ const ERROR_NAMES = [
   "PayoffExceedsMax",
   "Overflow",
   "NothingToClaim",
+  "InvalidRecipient",
 ] as const;
 
 export type ContractErrorName = (typeof ERROR_NAMES)[number];
@@ -221,7 +222,7 @@ export class Mudi {
       rate_bps: terms.rateBps,
       due_at: terms.dueAt,
     };
-    return withNextLoanId(async () => {
+    return signAgainIfUndone(async () => {
       this.onStage("preparing");
       const call = await this.#client.open_loan(args, sentBy(borrower));
       return this.#send(call, borrower, [lender]);
@@ -229,10 +230,12 @@ export class Mudi {
   }
 
   async repay(borrower: Keypair, loanId: bigint, amount: bigint): Promise<Sent<bigint>> {
-    this.onStage("preparing");
     const args = { borrower: borrower.publicKey(), loan_id: loanId, amount };
-    const call = await this.#client.repay(args, sentBy(borrower));
-    return this.#send(call, borrower, []);
+    return signAgainIfUndone(async () => {
+      this.onStage("preparing");
+      const call = await this.#client.repay(args, sentBy(borrower));
+      return this.#send(call, borrower, []);
+    });
   }
 
   /**
@@ -254,7 +257,7 @@ export class Mudi {
       new_due_at: terms.dueAt,
       max_payoff: maxPayoff,
     };
-    return withNextLoanId(async () => {
+    return signAgainIfUndone(async () => {
       this.onStage("preparing");
       const call = await this.#client.refinance(args, sentBy(borrower));
       const payoff = signedTransferAmount(call, newLender.publicKey());
@@ -318,11 +321,12 @@ export class Mudi {
 }
 
 /**
- * A transaction names the loan id it will write. If someone else's loan takes
- * that id first, the network undoes the transaction, so sign it again with the
- * same terms.
+ * A transaction names the entries it will write. The network undoes it if
+ * someone else's loan takes the expected id first, or if a lender's account
+ * starts or stops accepting payments in between. Nothing moved, so sign it
+ * again with the same terms.
  */
-async function withNextLoanId<T>(attempt: () => Promise<T>): Promise<T> {
+async function signAgainIfUndone<T>(attempt: () => Promise<T>): Promise<T> {
   for (let tries = 1; ; tries++) {
     try {
       return await attempt();

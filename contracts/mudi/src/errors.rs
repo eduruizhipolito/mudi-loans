@@ -17,4 +17,5 @@ pub enum Error {
     PayoffExceedsMax = 11,
     Overflow = 12,
     NothingToClaim = 13,
+    InvalidRecipient = 14,
 }

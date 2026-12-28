@@ -68,7 +68,7 @@ The `borrower` argument must match the borrower stored in the loan. A valid sign
 
 `repay` and `refinance` move the payment from the payer to the contract and from there to the lender, in one call. If the second transfer fails, the contract records the amount under that lender and the call continues. The debt is settled either way, because the payer has paid. The lender takes the money later with `claim`.
 
-The payer's signature is the same in both cases, so nothing the lender does to its account can invalidate it.
+The payer signs the same transfer in both cases. The entries the transaction writes do differ, and Stellar fixes them before it runs. If the lender's account starts or stops accepting payments between the simulation and the execution, the network undoes the transaction and no funds move except the fee. The client simulates and signs again.
 
 ### Balance changes between signing and execution
 
@@ -82,15 +82,16 @@ This is why interest accrues by whole periods and not by the second. `max_payoff
 
 ## Consequences
 
-- **A lender cannot stop a payment by making its account refuse it.** A classic account (`G...`) can do that. With an issued asset such as USDC it can delete its trustline or lower its limit. With XLM it can place an offer to buy so much XLM that there is no room for the payment. In both cases Mudi keeps the payment and the loan moves on. We [checked the XLM case on testnet](../evidence.md#a-lender-cannot-block-the-exit).
-- **The contract can hold funds.** Only `claim` takes them out, only with the signature of the lender they belong to, and it can send them to any address. Tokens that someone sends directly to the contract address are lost. The issuer of an asset could freeze the contract's address, which would stop all payments. XLM has no issuer.
+- **A lender cannot stop a payment by making its account refuse it.** A classic account (`G...`) can do that. With an issued asset such as USDC it can delete its trustline or lower its limit. With XLM it can place an offer to buy so much XLM that there is no room for the payment. In both cases Mudi keeps the payment and the loan moves on. A lender that changes its account again and again, at the right moment each time, could still delay a payment. We [checked the XLM case on testnet](../evidence.md#a-lender-cannot-block-the-exit).
+- **The contract can hold funds.** Only `claim` takes them out, only with the signature of the lender they belong to, and it can send them to any address except the contract. Tokens that someone sends directly to the contract address are lost.
+- **An asset with an issuer needs its own review.** The issuer could freeze the contract's address, which would stop all payments. If the asset requires authorization, the issuer must first authorize the contract. A lender that the issuer froze could still claim at another address. XLM has no issuer, so none of this applies to the demo.
 - Loan ids are sequential, and a Stellar transaction declares the entries it will write before it runs. If two loans open in the same ledger, one takes the id that both expected and the other fails without moving funds. The client simulates and signs again. A busy production deployment would need ids that do not depend on a shared counter.
 - The contract does not enforce an installment schedule. Equal monthly payments through `repay` amortize the loan as the French method does, because interest is charged on the outstanding principal and each payment covers interest first.
 
 ## Alternatives considered
 
 - **Let the new lender approve a maximum and have the contract pull the payoff with `transfer_from`.** This avoids signing again when a period ends, but leaves the contract with an open spending allowance.
-- **Pay the lender directly and use the contract only if that fails.** The payer signs the destination of the transfer, so it would need a different signature in each case. A lender could spoil it by changing its account after the others sign.
+- **Pay the lender directly and use the contract only if that fails.** The payer signs the destination of the transfer, so the two cases need different signatures, and the contract could not tell a refusal from a missing signature.
 - **Fail when the lender cannot receive.** This was the first version. The contract never touched funds, but a lender could trap a borrower, which is the problem Mudi exists to solve.
 - **Require lenders to collect at a contract address (`C...`).** Those have no trustlines and no offers, but it would exclude most wallets.
 

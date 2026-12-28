@@ -83,7 +83,8 @@ The contract's tests cover missing signatures, accounts that refuse payments, un
 
 ## Limitations
 
-- **Payments a lender refuses stay in the contract until it claims them.** We checked this on testnet with [an account that really refuses XLM](docs/evidence.md#a-lender-cannot-block-the-exit). With an issued asset such as USDC, its issuer could freeze the contract's address, which would stop every payment. The demo uses XLM, which has no issuer.
+- **Payments a lender refuses stay in the contract until it claims them.** We checked this on testnet with [an account that really refuses XLM](docs/evidence.md#a-lender-cannot-block-the-exit). A lender that keeps changing its account at the right moment could still delay a payment.
+- **Other assets need their own review.** The issuer of an asset such as USDC could freeze the contract's address, which would stop every payment. The demo uses XLM, which has no issuer. [ADR 0001](docs/adr/0001-loan-contract.md#consequences) has the details.
 - It works only for loans opened in Mudi, not for existing debts.
 - The legal agreement would have to recognize this record as the valid balance.
 - It does not stop a borrower from defaulting. The lender carries that risk.
