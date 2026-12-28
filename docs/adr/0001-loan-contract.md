@@ -74,7 +74,7 @@ This is why interest accrues by whole periods and not by the second. `max_payoff
 
 ## Consequences
 
-- **The previous lender cannot veto a refinance, but it must be able to receive the payment.** With an issued asset such as USDC, a lender that uses a classic account can delete its trustline or lower its limit, and the transfer then fails. XLM has no trustline, so the demo is not affected. A production deployment with an issued asset should require lenders to collect at a contract address, which needs no trustline. The asset's issuer could still freeze an address.
+- **The previous lender signs nothing, but its account must be able to receive the payment.** A lender that uses a classic account (`G...`) can make its account refuse funds, which blocks both `refinance` and `repay` on that loan. With an issued asset such as USDC it can delete its trustline or lower its limit. With XLM it can place an offer to buy so much XLM that there is no room for the payment. We [reproduced this on testnet](../evidence.md#a-lender-can-still-block-its-own-account). The contract does not prevent it. A production deployment should require lenders to collect at a contract address (`C...`), whose balance has no trustline and no offers. The issuer of an asset could still freeze an address.
 - **No Mudi function moves funds into the contract**, and there is no function to take them out. Tokens that someone sends directly to the contract address are lost.
 - Loan ids are sequential, and a Stellar transaction declares the entries it will write before it runs. If two loans open in the same ledger, one takes the id that both expected and the other fails without moving funds. The client simulates and signs again. A busy production deployment would need ids that do not depend on a shared counter.
 - The contract does not enforce an installment schedule. Equal monthly payments through `repay` amortize the loan as the French method does, because interest is charged on the outstanding principal and each payment covers interest first.
@@ -82,7 +82,7 @@ This is why interest accrues by whole periods and not by the second. `max_payoff
 ## Alternatives considered
 
 - **Let the new lender approve a maximum and have the contract pull the payoff with `transfer_from`.** This avoids signing again when a period ends, but leaves the contract with an open spending allowance.
-- **Hold the payoff in the contract until the previous lender claims it.** This removes the trustline problem, but the contract would hold funds.
+- **Hold the payoff in the contract until the previous lender claims it.** This removes the problem of a lender that cannot receive, but the contract would hold funds.
 
 ## References
 
