@@ -6,6 +6,7 @@ import {
   Mudi,
   RejectedInSimulation,
   type Stage,
+  TransferRefused,
 } from "../../client/mudi.ts";
 import { UNIT, createFundedAccount, transactionUrl } from "../../client/network.ts";
 import deployment from "../../deployments/testnet.json";
@@ -17,15 +18,16 @@ export const RATE_B = 2_500;
 export const MIN_PAYMENT = 1;
 export const MAX_PAYMENT = 4_000;
 const PERIODS_UNTIL_DUE = 730;
+/** Basis points times periods in a year, as in the contract. */
+const INTEREST_DENOMINATOR = 10_000n * 365n;
 
-export type Step = "start" | "open" | "pay" | "offer" | "closed";
+export type Step = "start" | "open" | "pay" | "offer" | "review" | "closed";
 export type Person = "ana" | "lenderA" | "lenderB";
 
 export interface Receipt {
   title: string;
   detail: string;
-  /** Missing when the contract stopped the call before a transaction existed. */
-  url?: string;
+  url: string;
 }
 
 export interface Notice {
@@ -41,6 +43,12 @@ export interface LoanView {
   payoff: bigint;
 }
 
+/** The most Ana accepts: the balance she reviewed plus one period of interest. */
+export function payoffLimit({ loan, payoff }: LoanView): bigint {
+  const onePeriod = loan.outstanding * BigInt(loan.rateBps);
+  return payoff + (onePeriod + INTEREST_DENOMINATOR - 1n) / INTEREST_DENOMINATOR;
+}
+
 export type Busy = Stage | "funding" | "checking";
 
 /** Everything the page shows, and the only place that changes it. */
@@ -48,6 +56,12 @@ export class Story {
   step: Step = "start";
   busy: Busy | undefined;
   notice: Notice | undefined;
+  /** What Ana is paying Lender A in the current payment. */
+  payment = 0n;
+  /** What Lender B paid Lender A. */
+  paidOff = 0n;
+  /** The contract refused a payment to the closed loan. */
+  oldLoanRefused = false;
   current: LoanView | undefined;
   previous: LoanView | undefined;
   readonly receipts: Receipt[] = [];
@@ -62,6 +76,9 @@ export class Story {
   address(person: Person): string | undefined {
     return this.#accounts?.[person].publicKey();
   }
+
+  review = () => this.#goTo("review");
+  backToOffer = () => this.#goTo("offer");
 
   begin = () =>
     this.#run("funding", async () => {
@@ -92,6 +109,7 @@ export class Story {
   pay = (amount: bigint) =>
     this.#run("preparing", async () => {
       const { mudi, ana, current } = this.#ready();
+      this.payment = amount;
       const { hash } = await mudi.repay(ana, current.id, amount);
       this.current = await this.#look(current.id);
       this.#receipt("Payment made", `Ana sent ${units(amount)} to Lender A`, hash);
@@ -102,10 +120,11 @@ export class Story {
     this.#run("preparing", async () => {
       const { mudi, ana, lenderB, current } = this.#ready();
       const reviewed = current.payoff;
+      const limit = payoffLimit(current);
       const sent = await mudi
-        .refinance(lenderB, ana, current.id, { rateBps: RATE_B, dueAt: dueDate() }, reviewed)
+        .refinance(lenderB, ana, current.id, { rateBps: RATE_B, dueAt: dueDate() }, limit)
         .catch(async (error: unknown) => {
-          // The balance grew after Ana read it, so she has to see the new one.
+          // The balance went past what Ana accepted, so she has to see the new one.
           if (error instanceof RejectedInSimulation && error.reason === "PayoffExceedsMax") {
             throw new BalanceChanged(reviewed, await mudi.payoff(current.id));
           }
@@ -115,6 +134,7 @@ export class Story {
         this.#look(current.id),
         this.#look(sent.result),
       ]);
+      this.paidOff = sent.payoff;
       this.#receipt("Lender changed", `Lender B sent ${units(sent.payoff)} to Lender A`, sent.hash);
       this.step = "closed";
     });
@@ -128,10 +148,8 @@ export class Story {
         await mudi.repay(ana, old.id, UNIT);
       } catch (error) {
         if (!(error instanceof RejectedInSimulation)) throw error;
-        this.receipts.push({
-          title: "Payment to the old loan refused",
-          detail: `The contract answered ${error.reason ?? error.message}. It stopped the attempt in simulation, so no transaction exists.`,
-        });
+        if (error.reason !== "LoanNotActive") throw error;
+        this.oldLoanRefused = true;
       }
     });
 
@@ -166,6 +184,12 @@ export class Story {
     this.receipts.push({ title, detail, url: transactionUrl(hash) });
   }
 
+  #goTo(step: Step) {
+    if (this.busy) return;
+    this.step = step;
+    this.#set({ notice: undefined });
+  }
+
   #set(change: Partial<Pick<Story, "busy" | "current" | "notice">>) {
     Object.assign(this, change);
     this.#onChange();
@@ -198,6 +222,14 @@ function explain(error: unknown, during: Busy): Notice {
       tone: "attention",
       title: "The balance changed before the payment went through",
       detail: `It went from ${units(error.signed)} to ${units(error.current)}. Nothing was paid. Check the new amount and accept again.`,
+    };
+  }
+  if (error instanceof TransferRefused) {
+    return {
+      tone: "problem",
+      title: "The payment could not be made",
+      detail:
+        "Either the payer has too little, or the receiver's account cannot take that amount. No money moved.",
     };
   }
   if (error instanceof RejectedInSimulation) {

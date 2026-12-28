@@ -1,5 +1,4 @@
-import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
-import "@fontsource-variable/bricolage-grotesque/wght.css";
+import "@fontsource-variable/onest/wght.css";
 import { render } from "lit-html";
 import "./style.css";
 import { MAX_PAYMENT, MIN_PAYMENT, Story } from "./story.ts";
@@ -15,10 +14,10 @@ let shownStep = story.step;
 
 function draw() {
   if (!app) return;
-  render(page(story, { pay }), app);
+  render(page(story, { pay, restart: () => location.reload() }), app);
   if (story.step !== shownStep) {
     shownStep = story.step;
-    const heading = app.querySelector<HTMLElement>('[aria-current="step"] h2');
+    const heading = app.querySelector<HTMLElement>("h1");
     heading?.focus({ preventScroll: true });
     heading?.scrollIntoView({ block: "nearest" });
   }

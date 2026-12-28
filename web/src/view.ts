@@ -1,89 +1,346 @@
 import { type TemplateResult, html, nothing } from "lit-html";
 import { contractUrl } from "../../client/network.ts";
 import deployment from "../../deployments/testnet.json";
+import { ana, bank, shop } from "./art.ts";
 import { MONTHS, installments } from "./compare.ts";
-import { money, rate, shortAddress, toNumber, units } from "./format.ts";
+import { amount, money, rate, shortAddress, toNumber } from "./format.ts";
 import {
   type Busy,
-  type LoanView,
   MAX_PAYMENT,
   MIN_PAYMENT,
   PRINCIPAL,
-  type Person,
   RATE_A,
   RATE_B,
-  type Step,
   type Story,
+  payoffLimit,
 } from "./story.ts";
 
 const REPOSITORY = "https://github.com/eduruizhipolito/mudi-loans";
-const ORDER: Step[] = ["start", "open", "pay", "offer", "closed"];
 
 const PROGRESS: Record<Busy, string> = {
   funding: "Creating three test accounts…",
   preparing: "Preparing the transaction…",
-  signing: "Signing…",
-  sending: "Sending to Stellar testnet…",
+  signing: "Waiting for the signatures…",
+  sending: "Signed. Sending the payment and waiting for Stellar to confirm…",
   checking: "Asking the contract…",
 };
 
 export interface Actions {
   pay: (event: SubmitEvent) => void;
+  restart: () => void;
+}
+
+interface Scene {
+  main: TemplateResult;
+  side: TemplateResult | typeof nothing;
 }
 
 export function page(story: Story, actions: Actions): TemplateResult {
+  const { main, side } = scene(story, actions);
   return html`
-    <a class="skip" href="#story">Skip to the demo</a>
-    <header class="masthead">
-      <span class="wordmark" translate="no">Mudi</span>
-      <span class="tag">Testnet demo. Test units, not real money.</span>
+    <header>
+      <span class="wordmark" translate="no">mudi</span>
+      <span class="quiet">Stellar testnet. Amounts are test units. Do not use real money.</span>
     </header>
+    ${stage(story)}
     <main>
-      <section class="intro">
-        <h1>Leave your loan without asking your lender</h1>
-        <p>
-          Ana owes money at ${rate(RATE_A)} a year and finds a lender at ${rate(RATE_B)}. Her
-          balance lives in a Stellar contract, so the new lender can pay it and take over in one
-          transaction. Play all three people and see it happen.
-        </p>
-      </section>
-      <div class="board">
-        <ol class="story" id="story">
-          ${step(story, "open", "Lender A lends to Ana", openStep(story))}
-          ${step(story, "pay", "Ana pays part of it", payStep(story, actions))}
-          ${step(story, "offer", "Lender B offers a better rate", offerStep(story))}
-          ${step(story, "closed", "The old loan is closed", closedStep(story))}
-        </ol>
-        <aside class="side" aria-label="Loan and receipts">
-          ${loanCard(story)} ${receipts(story)}
-        </aside>
-      </div>
+      <div class="column">${main} ${status(story)}</div>
+      <div class="column">${side} ${receipts(story)}</div>
     </main>
     ${footer(story)}
   `;
 }
 
-function step(story: Story, name: Step, title: string, body: TemplateResult) {
-  const active = story.step === name || (story.step === "start" && name === "open");
-  const done = ORDER.indexOf(story.step) > ORDER.indexOf(name);
+/* The stage: who Ana owes, and money on its way. */
+
+/** Where each person stands, as a share of the stage's width. */
+const PLACE = { lenderA: "17%", ana: "50%", lenderB: "83%" };
+
+function stage(story: Story) {
+  const { current, previous, step } = story;
+  const { from, to, value } = transfer(story);
+  const sending = story.busy === "sending";
+  const lines = captions(story);
   return html`
-    <li class="step" data-state=${active ? "active" : done ? "done" : "later"}
-      aria-current=${active ? "step" : nothing}>
-      <h2 tabindex="-1">${title}${done ? html` <span class="done">Done</span>` : nothing}</h2>
-      ${active ? html`<div class="body">${body} ${status(story)}</div>` : nothing}
-    </li>
+    <section
+      class="stage"
+      aria-label="Who Ana owes"
+      data-owes=${previous ? "b" : current ? "a" : "none"}
+    >
+      <div class="field a"></div>
+      <div class="field b"></div>
+      <div class="person">${bank}<strong>Lender A</strong><span>${lines.a}</span></div>
+      <div class="person ana">${ana}<strong>Ana</strong><span>${lines.ana}</span></div>
+      <div class="person on-blue">${shop}<strong>Lender B</strong><span>${lines.b}</span></div>
+      <svg class="ropes" aria-hidden="true" viewBox="0 0 600 400" preserveAspectRatio="none">
+        <path class="rope to-a" d="M100 232Q195 330 278 268" />
+        <path class="rope to-b edge" d="M322 268Q405 330 521 240" />
+        <path class="rope to-b" d="M322 268Q405 330 521 240" />
+      </svg>
+      ${step === "closed"
+        ? nothing
+        : html`<div
+            class="coin"
+            aria-hidden="true"
+            ?data-moving=${sending}
+            style="left: ${sending ? PLACE[to] : PLACE[from]}"
+          >
+            ${amount(value)}
+          </div>`}
+    </section>
   `;
 }
 
-function status(story: Story) {
-  const { busy, notice } = story;
+function transfer(story: Story) {
+  switch (story.step) {
+    case "pay":
+      return { from: "ana", to: "lenderA", value: story.payment } as const;
+    case "offer":
+    case "review":
+      return { from: "lenderB", to: "lenderA", value: story.current?.payoff ?? 0n } as const;
+    default:
+      return { from: "lenderA", to: "ana", value: PRINCIPAL } as const;
+  }
+}
+
+function captions(story: Story) {
+  const { current, previous, step } = story;
+  if (!current) {
+    return {
+      a: `Lends ${amount(PRINCIPAL)} at ${rate(RATE_A)}`,
+      ana: `Needs ${amount(PRINCIPAL)}`,
+      b: "Not in the story yet",
+    };
+  }
+  const owed = amount(current.payoff);
+  if (previous) {
+    return {
+      a: `Paid in full: ${amount(story.paidOff)}`,
+      ana: `${money(monthly(story, RATE_B))} a month over ${MONTHS} months`,
+      b: `Ana owes ${owed} at ${rate(RATE_B)}`,
+    };
+  }
+  const deciding = step === "offer" || step === "review";
+  return {
+    a: `Ana owes ${owed} at ${rate(RATE_A)}`,
+    ana: deciding
+      ? `${money(monthly(story, RATE_A))} a month over ${MONTHS} months`
+      : `Received ${amount(PRINCIPAL)}`,
+    b: deciding ? `Offers ${rate(RATE_B)} for the same ${owed}` : "Not in the story yet",
+  };
+}
+
+const monthly = (story: Story, bps: number) =>
+  installments(toNumber(story.current?.payoff ?? 0n), bps).monthly;
+
+/* What the person reads and does at each step. */
+
+function scene(story: Story, actions: Actions): Scene {
+  switch (story.step) {
+    case "start":
+      return startScene(story);
+    case "open":
+      return openScene(story);
+    case "pay":
+      return payScene(story, actions);
+    case "offer":
+      return offerScene(story);
+    case "review":
+      return story.busy ? switchingScene(story) : reviewScene(story);
+    case "closed":
+      return closedScene(story, actions);
+  }
+}
+
+function startScene(story: Story): Scene {
+  return {
+    main: html`
+      ${heading("Leave your loan without asking your lender")}
+      <p>
+        Ana’s balance lives in a Stellar contract. A lender with a better rate can pay it and take
+        over in one transaction. You sign for all three people.
+      </p>
+      ${button(story, "Create the test accounts", story.begin)}
+    `,
+    side: html`
+      <h2>What you will do</h2>
+      <ol class="plan">
+        <li>Lend ${amount(PRINCIPAL)} to Ana as Lender A</li>
+        <li>Pay part of it as Ana</li>
+        <li>Move the loan to Lender B at a lower rate</li>
+        <li>Try to pay the old loan</li>
+      </ol>
+      <p class="quiet">
+        The accounts are new and hold test funds. Their keys stay in this tab, so reloading starts
+        over.
+      </p>
+    `,
+  };
+}
+
+function openScene(story: Story): Scene {
+  return {
+    main: html`
+      ${heading(`Lender A lends Ana ${amount(PRINCIPAL)}`)}
+      <p>The money goes straight to Ana. Mudi never receives or holds funds.</p>
+      ${button(story, "Sign and open the loan", story.openLoan)}
+    `,
+    side: facts([
+      ["Payment", html`<strong>Lender A pays Ana ${amount(PRINCIPAL)}</strong>`],
+      ["Rate", `${rate(RATE_A)} a year, nominal, simple interest`],
+      ["Rule", "Any lender may pay this balance and take over. Lender A accepts it now"],
+      ["Signatures", "Lender A and Ana"],
+    ]),
+  };
+}
+
+function payScene(story: Story, actions: Actions): Scene {
+  return {
+    main: html`
+      ${heading("Ana pays part of the loan")}
+      <form @submit=${actions.pay} novalidate>
+        <label for="amount">Amount for Lender A</label>
+        <input id="amount" name="amount" type="number" inputmode="decimal" autocomplete="off"
+          min=${MIN_PAYMENT} max=${MAX_PAYMENT} step="0.01" value="1000"
+          aria-describedby="amount-help" />
+        <p class="quiet" id="amount-help">
+          From ${MIN_PAYMENT} to ${money(MAX_PAYMENT)}, so there is a balance left to move.
+        </p>
+        <button class="primary" ?disabled=${Boolean(story.busy)}>Sign and pay</button>
+      </form>
+    `,
+    side: html`
+      <h2>Ana owes ${amount(story.current?.payoff ?? 0n)} now</h2>
+      <p>
+        Interest is added every ${deployment.periodSeconds} seconds in this demo, so you can watch
+        it grow. In real use it would be once a day. A payment covers interest first.
+      </p>
+    `,
+  };
+}
+
+function offerScene(story: Story): Scene {
+  const balance = toNumber(story.current?.payoff ?? 0n);
+  const stay = installments(balance, RATE_A).interest;
+  const move = installments(balance, RATE_B).interest;
+  return {
+    main: html`
+      ${heading("Ana can move her loan to Lender B")}
+      <p>
+        Lender B pays off Lender A. Ana keeps owing the same amount, at a lower rate. Lender A does
+        not have to approve it.
+      </p>
+      ${button(story, "Review the switch", story.review)}
+    `,
+    side: html`
+      <h2>Total interest over ${MONTHS} equal monthly payments</h2>
+      <dl class="bars">
+        <dt>Lender A</dt>
+        <dd class="a">${money(stay)}</dd>
+        <dt>Lender B</dt>
+        <dd class="b" style="width: ${(100 * move) / stay}%">${money(move)}</dd>
+      </dl>
+      <p>
+        <strong>${money(stay - move)} less interest.</strong> Calculated example at nominal annual
+        rates, with no fees or insurance. The contract does not enforce a monthly schedule.
+      </p>
+    `,
+  };
+}
+
+function reviewScene(story: Story): Scene {
+  const { current } = story;
+  if (!current) return offerScene(story);
+  const owed = amount(current.payoff);
+  return {
+    main: html`
+      ${heading("Check it before Ana signs")}
+      <p>
+        Everything happens together or not at all. Ana pays nothing today. Mudi never receives or
+        holds funds.
+      </p>
+      <div class="actions">
+        ${button(story, "Sign and switch", story.acceptOffer)}
+        <button class="secondary" type="button" @click=${story.backToOffer}>Back</button>
+      </div>
+    `,
+    side: facts([
+      ["Payment", html`<strong>Lender B pays Lender A ${owed}</strong>`],
+      ["Old loan", "Closed, with nothing left to pay"],
+      ["New loan", `Ana owes Lender B ${owed} at ${rate(RATE_B)}`],
+      ["Monthly", `${money(monthly(story, RATE_B))} instead of ${money(monthly(story, RATE_A))}`],
+      [
+        "Safety limit",
+        `One more period of interest is accepted. Above ${amount(payoffLimit(current))}, it stops and no money moves`,
+      ],
+    ]),
+  };
+}
+
+function switchingScene(story: Story): Scene {
+  return {
+    main: heading("Switching lenders"),
+    side: signatures(story.busy === "sending"),
+  };
+}
+
+function closedScene(story: Story, actions: Actions): Scene {
+  return {
+    main: html`
+      ${heading("Ana now owes Lender B, not Lender A")}
+      <p>
+        Lender A received ${amount(story.paidOff)}. Loan ${story.previous?.id} closed and loan
+        ${story.current?.id} opened in the same transaction.
+      </p>
+      ${story.oldLoanRefused
+        ? html`<div class="notice" role="alert">
+            <strong>Rejected. No money moved.</strong>
+            Loan ${story.previous?.id} is closed. The check before sending stopped the payment, so
+            there is no transaction.
+          </div>`
+        : button(story, "Try to pay the old loan", story.tryOldLoan)}
+      <button class="secondary flush" type="button" @click=${actions.restart}>Start over</button>
+    `,
+    side: signatures(true),
+  };
+}
+
+/* Pieces shared by the steps. */
+
+/** Keeps "Lender A" and "Lender B" on one line. */
+const heading = (text: string) =>
+  html`<h1 tabindex="-1">${text.replaceAll("Lender ", "Lender\u00a0")}</h1>`;
+
+function button(story: Story, label: string, action: () => void) {
+  return html`<button class="primary" type="button" ?disabled=${Boolean(story.busy)}
+    @click=${action}>${label}</button>`;
+}
+
+function facts(rows: [string, string | TemplateResult][]) {
+  return html`<dl class="facts">
+    ${rows.map(([term, detail]) => html`<dt>${term}</dt><dd>${detail}</dd>`)}
+  </dl>`;
+}
+
+function signatures(signed: boolean) {
+  const state = html`<strong>${signed ? "Signed" : "Waiting"}</strong>`;
+  return html`
+    <h2>Who signed the switch</h2>
+    ${facts([
+      ["Ana", state],
+      ["Lender B", state],
+      ["Lender A", html`<strong>Not needed.</strong> It accepted this rule when it opened the loan.`],
+    ])}
+  `;
+}
+
+function status({ busy, notice }: Story) {
   return html`
     <div class="status" role="status">
-      ${busy ? html`<p class="progress">${PROGRESS[busy]}</p>` : nothing}
+      ${busy ? html`<p>${PROGRESS[busy]}</p>` : nothing}
       ${notice && !busy
-        ? html`<div class="notice" data-tone=${notice.tone}>
-            <strong>${notice.title}</strong>
-            <p>${notice.detail}</p>
+        ? html`<div class="notice">
+            <strong>${notice.title}.</strong> ${notice.detail}
             ${notice.url ? explorerLink(notice.url) : nothing}
           </div>`
         : nothing}
@@ -91,196 +348,38 @@ function status(story: Story) {
   `;
 }
 
-function openStep(story: Story) {
-  if (story.step === "start") {
-    return html`
-      <p>
-        The demo creates three accounts with test funds. Their keys stay in this tab, so reloading
-        starts over.
-      </p>
-      ${button(story, "Create the test accounts", story.begin)}
-    `;
-  }
+function receipts({ receipts: list }: Story) {
+  if (list.length === 0) return nothing;
   return html`
-    ${review([
-      ["Lender A sends", units(PRINCIPAL)],
-      ["Ana receives", units(PRINCIPAL)],
-      ["Yearly rate", `${rate(RATE_A)} nominal, simple interest`],
-      ["Lender A agrees", "Any lender may pay this balance and take over, without asking again"],
-    ])}
-    ${button(story, "Sign as Lender A and Ana", story.openLoan)}
-  `;
-}
-
-function payStep(story: Story, actions: Actions) {
-  return html`
-    <p>
-      Interest is added every ${deployment.periodSeconds} seconds here, so you can watch the balance
-      grow. In real use it would be once a day. A payment covers interest first.
-    </p>
-    <form @submit=${actions.pay} novalidate>
-      <label for="amount">Ana pays Lender A, in units</label>
-      <input id="amount" name="amount" type="number" inputmode="decimal" autocomplete="off"
-        min=${MIN_PAYMENT} max=${MAX_PAYMENT} step="0.01" value="1000"
-        aria-describedby="amount-help" />
-      <p class="help" id="amount-help">
-        From ${MIN_PAYMENT} to ${money(MAX_PAYMENT)}, so there is a balance left to refinance.
-      </p>
-      <button class="primary" ?disabled=${Boolean(story.busy)}>Sign the payment as Ana</button>
-    </form>
-  `;
-}
-
-function offerStep(story: Story) {
-  const { current } = story;
-  if (!current) return html``;
-  const balance = toNumber(current.payoff);
-  const stay = installments(balance, RATE_A);
-  const move = installments(balance, RATE_B);
-  return html`
-    <table>
-      <caption>
-        Paying ${money(balance)} in ${MONTHS} equal monthly payments
-      </caption>
-      <thead>
-        <tr>
-          <td></td>
-          <th scope="col">Lender A, ${rate(RATE_A)}</th>
-          <th scope="col">Lender B, ${rate(RATE_B)}</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <th scope="row">Each month</th>
-          <td>${money(stay.monthly)}</td>
-          <td>${money(move.monthly)}</td>
-        </tr>
-        <tr>
-          <th scope="row">Total interest</th>
-          <td>${money(stay.interest)}</td>
-          <td>${money(move.interest)}</td>
-        </tr>
-      </tbody>
-    </table>
-    <p class="saving">Ana would pay ${money(stay.interest - move.interest)} less interest.</p>
-    <p class="help">
-      A calculated example with daily interest, no fees and no insurance. The contract does not
-      enforce a monthly schedule.
-    </p>
-    ${review([
-      ["Lender B sends to Lender A", units(current.payoff)],
-      ["Ana owes Lender B", `${units(current.payoff)} at ${rate(RATE_B)}`],
-      ["Loan with Lender A", "Paid in full and closed"],
-      ["Lender A signs", "Nothing"],
-    ])}
-    ${button(story, "Sign as Ana and Lender B", story.acceptOffer)}
-  `;
-}
-
-function closedStep(story: Story) {
-  const { previous, current } = story;
-  if (!previous || !current) return html``;
-  const tried = story.receipts.some(({ url }) => !url);
-  return html`
-    <p>
-      Lender A was paid in full and signed nothing. Loan ${previous.id} is closed, and loan
-      ${current.id} with Lender B points back to it.
-    </p>
-    ${tried
-      ? html`<p>
-          The contract refused the payment to the old loan, so Ana cannot pay the wrong lender by
-          mistake. That is the whole story.
-        </p>`
-      : html`<p>What if someone still tries to use the old loan?</p>
-          ${button(story, "Try to pay the old loan", story.tryOldLoan)}`}
-  `;
-}
-
-function button(story: Story, label: string, action: () => void) {
-  return html`<button class="primary" type="button" ?disabled=${Boolean(story.busy)}
-    @click=${action}>${label}</button>`;
-}
-
-function review(rows: [string, string][]) {
-  return html`<dl class="review">
-    ${rows.map(([term, detail]) => html`<div><dt>${term}</dt><dd>${detail}</dd></div>`)}
-  </dl>`;
-}
-
-function loanCard(story: Story) {
-  const { current, previous } = story;
-  if (!current) {
-    return html`<section class="loan empty"><h2>Ana’s loan</h2>
-      <p>No loan yet. The first step opens it.</p></section>`;
-  }
-  const holder = holderOf(story, current);
-  return html`
-    <section class="loan" data-holder=${holder}>
-      <h2>Ana owes ${NAMES[holder]}</h2>
-      <p class="balance">${money(toNumber(current.payoff))}<span> units</span></p>
-      <dl>
-        <div><dt>Yearly rate</dt><dd>${rate(current.loan.rateBps)}</dd></div>
-        <div><dt>Loan number</dt><dd>${current.id}</dd></div>
-        ${previous
-          ? html`<div><dt>Replaced</dt><dd>Loan ${previous.id}, now ${units(previous.payoff)}</dd></div>`
-          : nothing}
-      </dl>
-    </section>
-  `;
-}
-
-const NAMES: Record<Person, string> = { ana: "Ana", lenderA: "Lender A", lenderB: "Lender B" };
-
-function holderOf(story: Story, { loan }: LoanView): Person {
-  return loan.lender === story.address("lenderB") ? "lenderB" : "lenderA";
-}
-
-function receipts(story: Story) {
-  if (story.receipts.length === 0) return nothing;
-  return html`
-    <section class="receipts">
-      <h2>Receipts</h2>
-      <ol>
-        ${story.receipts.map(
-          ({ title, detail, url }) => html`<li>
-            <strong>${title}</strong>
-            <p>${detail}</p>
-            ${url ? explorerLink(url) : nothing}
-          </li>`,
+    <details>
+      <summary>Receipts (${list.length})</summary>
+      <ol class="receipts">
+        ${list.map(
+          ({ title, detail, url }) =>
+            html`<li><strong>${title}.</strong> ${detail}. ${explorerLink(url)}</li>`,
         )}
       </ol>
-    </section>
+    </details>
   `;
 }
 
-function explorerLink(url: string) {
-  return html`<a href=${url} target="_blank" rel="noopener">See the transaction</a>`;
-}
+const explorerLink = (url: string) =>
+  html`<a href=${url} target="_blank" rel="noopener">See the transaction</a>`;
 
 function footer(story: Story) {
   const people = (["ana", "lenderA", "lenderB"] as const).flatMap((person) => {
     const address = story.address(person);
-    return address ? [{ name: NAMES[person], address }] : [];
+    return address ? [shortAddress(address)] : [];
   });
   return html`
-    <footer>
-      <p>
-        Mudi does not lend, assess borrowers or hold funds. Unaudited: do not use it with real money.
-      </p>
-      <p>
-        <a href=${contractUrl(deployment.contractId)} target="_blank" rel="noopener"
-          >Contract <span translate="no">${shortAddress(deployment.contractId)}</span></a
-        >
-        <a href=${REPOSITORY} target="_blank" rel="noopener">Source code</a>
-      </p>
+    <footer class="quiet">
+      <span>Unaudited demo.</span>
+      <a href=${contractUrl(deployment.contractId)} target="_blank" rel="noopener"
+        >Contract <span translate="no">${shortAddress(deployment.contractId)}</span></a
+      >
+      <a href=${REPOSITORY} target="_blank" rel="noopener">Source code</a>
       ${people.length
-        ? html`<p class="help">
-            Test accounts:
-            ${people.map(
-              ({ name, address }) =>
-                html`<span>${name} <span translate="no">${shortAddress(address)}</span></span> `,
-            )}
-          </p>`
+        ? html`<span translate="no">Ana ${people[0]}, Lender A ${people[1]}, Lender B ${people[2]}</span>`
         : nothing}
     </footer>
   `;

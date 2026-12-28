@@ -1,4 +1,5 @@
 import {
+  Address,
   type Keypair,
   type xdr,
   contract,
@@ -56,16 +57,26 @@ const ERROR_NAMES = [
 
 export type ContractErrorName = (typeof ERROR_NAMES)[number];
 
-/** The contract refused the call during simulation, so no transaction exists. */
+/** The call was refused during simulation, so no transaction exists. */
 export class RejectedInSimulation extends Error {
+  /** Missing when the refusal is not one of Mudi's own errors. */
   readonly reason: ContractErrorName | undefined;
 
-  constructor(detail: string) {
-    const code = /Error\(Contract, #(\d+)\)/.exec(detail)?.[1];
-    const reason = code ? ERROR_NAMES[Number(code) - 1] : undefined;
+  constructor(detail: string, reason?: ContractErrorName) {
     super(reason ?? detail.split("\n")[0]);
     this.name = "RejectedInSimulation";
     this.reason = reason;
+  }
+}
+
+/**
+ * The asset refused the transfer: the payer has too little, or the receiver
+ * cannot take that much.
+ */
+export class TransferRefused extends RejectedInSimulation {
+  constructor() {
+    super("The asset refused the transfer");
+    this.name = "TransferRefused";
   }
 }
 
@@ -248,9 +259,14 @@ export class Mudi {
       await whenRpcIsFree(() => call.simulate());
       requireSimulated(call);
     }
-    this.onStage("sending");
     const { signTransaction } = contract.basicNodeSigner(sender, NETWORK_PASSPHRASE);
-    const sent = await call.signAndSend({ signTransaction });
+    const sent = await call.signAndSend({
+      signTransaction: async (transaction, options) => {
+        const signed = await signTransaction(transaction, options);
+        this.onStage("sending");
+        return signed;
+      },
+    });
     const hash = sent.sendTransactionResponse?.hash;
     if (!hash) throw new Error("The network did not return a transaction hash");
     if (sent.getTransactionResponse?.status === rpc.Api.GetTransactionStatus.FAILED) {
@@ -286,8 +302,27 @@ function requireSimulated<T>(call: Call<T>): asserts call is Call<T> & {
   const { simulation } = call;
   if (!simulation) throw new Error("The call was not simulated");
   if (rpc.Api.isSimulationError(simulation)) {
-    throw new RejectedInSimulation(simulation.error);
+    throw rejection(simulation, call.options.contractId);
   }
+}
+
+/**
+ * Error codes repeat between contracts: 10 is Overpayment in Mudi and a balance
+ * problem in the asset. The first error event tells which contract raised it.
+ */
+function rejection(
+  { error, events }: rpc.Api.SimulateTransactionErrorResponse,
+  mudiId: string,
+): RejectedInSimulation {
+  const code = /Error\(Contract, #(\d+)\)/.exec(error)?.[1];
+  if (!code) return new RejectedInSimulation(error);
+  const first = events.find(({ event }) => {
+    const [topic] = event.body.v0.topics;
+    return topic !== undefined && scValToNative(topic) === "error";
+  });
+  const source = first?.event.contractId;
+  if (source && Address.contract(source.value).toString() !== mudiId) return new TransferRefused();
+  return new RejectedInSimulation(error, ERROR_NAMES[Number(code) - 1]);
 }
 
 /** Reads the token amount that `signer` is about to authorize in this call. */
