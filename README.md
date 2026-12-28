@@ -9,7 +9,7 @@ Ana owes 5,000 at 40% a year and finds a lender at 25%. She may repay early, but
 ## Try it
 
 - **[Open the demo](https://eduruizhipolito.github.io/mudi-loans/)**. You play Ana and both lenders with throwaway testnet accounts. The lenders use smart accounts. No wallet needed.
-- Contract: [`CBXBNVSE…YMDCYNWR`](https://stellar.expert/explorer/testnet/contract/CBXBNVSEMJJJ3KB7UBSOME2WIKOZFV3LGUE3Y4G36P653HXJYMDCYNWR)
+- Contract: [`CC4JSJHX…PTFZ6RPC`](https://stellar.expert/explorer/testnet/contract/CC4JSJHX4FAKSGU4PU77N6NK2ELD7D2IZYEP4GKH5NS4DTMJPTFZ6RPC)
 - [A transaction for each step](docs/evidence.md), and the calls the contract refuses
 
 The demo adds interest every 60 seconds so the balance moves while you watch. In production a period would be one day. Amounts are testnet XLM, shown as test units.
@@ -92,7 +92,7 @@ In our example, moving 5,000 over 24 equal payments from 40% to 25% nominal save
 
 ### How would Mudi make money?
 
-**The lender that wins the borrower pays one fee, only when the loan moves.** Half goes to Mudi. The other half goes to the lender that loses the borrower, for having found and assessed that person first. The borrower pays Mudi nothing. The contract collects and splits the fee [in the same transaction](docs/evidence.md).
+**The lender that wins the borrower pays one fee, only when the loan moves.** Half goes to Mudi. The other half goes to the lender that loses the borrower, for having found and assessed that person first. The borrower pays Mudi nothing. The contract collects and splits the fee [in the same transaction](docs/evidence.md#the-fee).
 
 That gives a lender one more reason to open a loan that someone else can take: if the borrower leaves, it gets its full balance and a share of the fee.
 
