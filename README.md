@@ -8,7 +8,7 @@ Mudi is a Stellar smart contract for uncollateralized loans. The balance lives i
 
 ## Live on testnet
 
-- Contract: [`CCZKJVUV…YGX7AFK5`](https://stellar.expert/explorer/testnet/contract/CCZKJVUVJNNHUOHCVTZ7UBREXSJ5SZV4I6QD63U6S3M4LJLKYGX7AFK5)
+- Contract: [`CABSJLZR…XJVYJQUG`](https://stellar.expert/explorer/testnet/contract/CABSJLZRBWOA6WJYYWKQWQH2HO56MF6LFA32PH5T4CE56U6IXJVYJQUG)
 - [Transactions for each step](docs/evidence.md)
 
 The demo contract uses a 60-second interest period so the balance moves while you watch. In production a period would be one day.
