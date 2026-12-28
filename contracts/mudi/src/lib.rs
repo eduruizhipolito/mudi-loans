@@ -3,6 +3,7 @@
 mod errors;
 mod events;
 mod interest;
+mod reference;
 mod storage;
 #[cfg(test)]
 mod test;
@@ -260,6 +261,9 @@ fn active_loan(env: &Env, loan_id: u64, borrower: &Address) -> Result<Loan, Erro
 /// refuses the money, Mudi keeps it for that lender instead of failing, so a
 /// lender cannot trap a borrower by making its account unable to receive.
 ///
+/// The transfer to the lender carries the loan's number, so a lender with many
+/// loans can match each payment from the asset's events alone.
+///
 /// The payer always signs a transfer to Mudi. If it signed one to the lender,
 /// a refusal would need a different signature.
 fn pay_lender(
@@ -271,8 +275,11 @@ fn pay_lender(
 ) -> Result<(), Error> {
     let mudi = env.current_contract_address();
     pay(env, from, &mudi, amount);
-    let delivered =
-        TokenClient::new(env, &storage::token(env)).try_transfer(&mudi, lender, &amount);
+    let delivered = TokenClient::new(env, &storage::token(env)).try_transfer(
+        &mudi,
+        reference::with_number(env, lender, loan_id),
+        &amount,
+    );
     if let Ok(Ok(())) = delivered {
         return Ok(());
     }
