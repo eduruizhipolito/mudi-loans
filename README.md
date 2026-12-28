@@ -58,9 +58,25 @@ Payments to a lender pass through the contract and reach the lender in the same 
 
 People with an uncollateralized loan who find a better rate, and the lenders who want to win them over.
 
-- **The right exists.** Peru regulates early repayment, with interest reduced to the day of payment ([SBS Resolution 3274-2017, article 29](https://www.bn.com.pe/transparenciabn/transparencia-financiera/Res-SBS-3274-2017-Reglamento-Gestion-Conducta-Mercado.pdf), in Spanish).
-- **Moving a loan is already a product in Brazil.** In February 2026 its open finance system launched digital portability, starting with uncollateralized personal loans. It can take up to five business days, and three of them are for the original bank to make a counteroffer ([Agência Brasil](https://agenciabrasil.ebc.com.br/economia/noticia/2026-02/portabilidade-de-credito-ja-pode-ser-feita-de-forma-digital), in Portuguese).
-- **What we have not proven.** That a cooperative or a fintech would offer loans on these terms is a hypothesis.
+### Why would a lender open a loan that someone else can take?
+
+Our first customer would be a challenger, such as a cooperative or a fintech, that needs to win borrowers from larger lenders.
+
+- **It is something to sell.** "Leave whenever you want" is a promise a larger lender has little reason to make. Some lenders already advertise part of it: [SoFi](https://www.sofi.com/sofi-vs-happen-personal-loans/), in the United States, tells borrowers it charges no penalty for paying off a personal loan early.
+- **It gives up less than it seems.** Peru already regulates early repayment, with interest reduced to the day of payment ([SBS Resolution 3274-2017, article 29](https://www.bn.com.pe/transparenciabn/transparencia-financiera/Res-SBS-3274-2017-Reglamento-Gestion-Conducta-Mercado.pdf), in Spanish). A borrower can already leave. With Mudi, what the lender gives up is its approval step, and the delay that comes with it.
+- **It is paid in full when the borrower leaves.** The balance and the interest owed so far arrive in the same transaction, ready to lend again. If its own account refuses them, Mudi keeps the money until the lender claims it.
+
+The cost is real: the lender loses the future interest, and the borrowers with the best offers leave first. That a cooperative or a fintech would accept this trade is a hypothesis. We have not tested it with one.
+
+### Why now?
+
+Open finance in Latin America is moving from sharing data to moving loans.
+
+- **Brazil: live.** In February 2026 its open finance system launched digital loan portability, starting with uncollateralized personal loans. It can take up to five business days, and three of them are for the original bank to make a counteroffer ([Agência Brasil](https://agenciabrasil.ebc.com.br/economia/noticia/2026-02/portabilidade-de-credito-ja-pode-ser-feita-de-forma-digital), in Portuguese). Personal loans with no collateral or payroll deduction added up to R$ 251.9 billion in October 2026 ([Central Bank of Brazil, series 29965](https://api.bcb.gov.br/dados/serie/bcdata.sgs.29965/dados?formato=json)).
+- **Colombia: rules issued.** Decree 977 of August 2026 covers moving consumer loans between lenders and gives the original one three business days to certify the debt. The technical standards are still pending ([decree](https://www.alcaldiabogota.gov.co/sisjur/normas/Norma1.jsp?i=193877&dt=S), in Spanish).
+- **Peru: in draft.** The regulator's open finance proposal would take effect in January 2028. It lists loan portability, with no date yet ([Open Finance Institute](https://openfinance.institute/noticias/open-finance-peru-guia), in Spanish). Consumer credit, including cards and vehicle loans, reached S/ 121.4 billion in October 2026, up 13.8% in a year ([Andina, citing the central bank](https://andina.pe/agencia/noticia-bcr-credito-consumo-se-incrementa-138-interanual-octubre-1103529.aspx), in Spanish).
+
+These figures show the size of the credit market, not demand for Mudi. Mudi is not connected to any open finance system. It explores the next step: a loan whose balance any lender can check and pay without waiting for the original one.
 
 In our example, moving 5,000 over 24 equal payments from 40% to 25% nominal saves 938.04 in interest, with no fees or insurance. `npm test` checks that number. It is a calculation, not market data.
 
