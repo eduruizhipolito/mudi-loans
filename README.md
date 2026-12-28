@@ -54,7 +54,7 @@ Payments to a lender pass through the contract and reach the lender in the same 
 
 [ADR 0001](docs/adr/0001-loan-contract.md) covers storage, interest, authorization and the alternatives we discarded.
 
-Each payment reaches the lender with the loan's number attached, so a lender with many loans can tell what it is for by watching its own account. This uses numbered addresses, which Stellar has for accounts and, [since Protocol 30](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md), for contracts. [We checked both on testnet](docs/evidence.md#each-payment-carries-its-loan-number). Payments taken with `claim` arrive as one amount, without a number.
+Each payment reaches the lender with the loan's number attached, so a lender with many loans can tell what it is for by watching its own account. This uses numbered addresses, which Stellar has for accounts and, [since Protocol 30](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md), for contracts. [We checked both on testnet](docs/evidence.md#each-payment-carries-its-loan-number). Protocol 30 has been [live on mainnet since November 23](https://developers.stellar.org/docs/networks/software-versions). Payments taken with `claim` arrive as one amount, without a number.
 
 ### Lenders with smart accounts
 
@@ -90,6 +90,7 @@ In our example, moving 5,000 over 24 equal payments from 40% to 25% nominal save
 
 ## How is this different?
 
+- **From other uncollateralized credit.** Uncollateralized credit already exists on Stellar. Those projects help people get a loan. Mudi helps them leave one for a better rate.
 - **From DeFi lending.** In a protocol such as [Blend](https://docs.blend.capital/blend-whitepaper), you borrow from a pool against collateral you deposit. Mudi loans have no collateral. Each one is between a borrower and a lender that decided to trust that person.
 - **From loan portability between banks.** There, the original lender takes part in the process. In Mudi it agrees once, when it opens the loan, and has no step to delay later.
 
@@ -109,7 +110,7 @@ The contract's tests cover missing signatures, accounts that refuse payments, un
 ## Limitations
 
 - **Payments a lender refuses stay in the contract until it claims them.** We checked this on testnet with [an account that really refuses XLM](docs/evidence.md#a-lender-cannot-block-the-exit). A lender that keeps changing its account at the right moment could still delay a payment.
-- **The smart account code is not ours.** It is OpenZeppelin's, and the version on testnet is [newer than the audited one](https://github.com/stellar/smart-account-kit#security-status). Signing with a fingerprint is possible with it, but we have not built that.
+- **The smart account code is not ours.** It is OpenZeppelin's, version 0.8.0. OpenZeppelin [audited a 0.8.0 release candidate](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/audits/Stellar%20Contracts%20Library%20v0.8.0%20Audit.pdf). The released version we use includes later changes. Signing with a fingerprint is possible with it, but we have not built that.
 - **Other assets need their own review.** The issuer of an asset such as USDC could freeze the contract's address, which would stop every payment. The demo uses XLM, which has no issuer. [ADR 0001](docs/adr/0001-loan-contract.md#consequences) has the details.
 - It works only for loans opened in Mudi, not for existing debts.
 - The legal agreement would have to recognize this record as the valid balance.
