@@ -43,12 +43,13 @@ stellar contract build
 | `open_loan` | Lender and borrower | Sends the principal straight to the borrower and records the loan |
 | `repay` | Borrower | Pays the lender, interest first |
 | `payoff_amount` | Nobody | Returns the full balance today |
-| `refinance` | New lender and borrower | Pays the current lender in full, closes the loan and opens the new one |
+| `refinance` | New lender and borrower | Pays the current lender in full, splits the fee, closes the loan and opens the new one |
+| `fee_bps` | Nobody | Returns the fee for moving a loan, which never changes |
 | `claim` | A lender | Takes the payments its own account refused, to the address it picks |
 | `held_amount` | Nobody | Returns what a lender can claim |
 | `get_loan` | Nobody | Returns the terms, the status and the loan it replaced |
 
-A refinance happens completely or not at all. If the balance is above the most the borrower accepted, nothing moves. There is no administrator and no upgrade function.
+A refinance happens completely or not at all. If the balance is above the most the borrower accepted, nothing moves. The new lender pays the fee on top of the balance, so it never becomes part of the debt. There is no administrator and no upgrade function.
 
 Payments to a lender pass through the contract and reach the lender in the same transaction. Mudi keeps one only if the lender's account refuses it. Then the loan is still paid, and only that lender can claim the money. Without this, a lender could trap a borrower by making its own account unable to receive.
 
@@ -73,6 +74,7 @@ Our first customer would be a challenger, such as a cooperative or a fintech, th
 - **It is something to sell.** "Leave whenever you want" is a promise a larger lender has little reason to make. Some lenders already advertise part of it: [SoFi](https://www.sofi.com/sofi-vs-happen-personal-loans/), in the United States, tells borrowers it charges no penalty for paying off a personal loan early.
 - **It gives up less than it seems.** Peru already regulates early repayment, with interest reduced to the day of payment ([SBS Resolution 3274-2017, article 29](https://www.bn.com.pe/transparenciabn/transparencia-financiera/Res-SBS-3274-2017-Reglamento-Gestion-Conducta-Mercado.pdf), in Spanish). A borrower can already leave. With Mudi, what the lender gives up is its approval step, and the delay that comes with it.
 - **It is paid in full when the borrower leaves.** The balance and the interest owed so far arrive in the same transaction, ready to lend again. If its own account refuses them, Mudi keeps the money until the lender claims it.
+- **It gets half of the fee.** The lender that wins the borrower pays it. See [how Mudi would make money](#how-would-mudi-make-money).
 
 The cost is real: the lender loses the future interest, and the borrowers with the best offers leave first. That a cooperative or a fintech would accept this trade is a hypothesis. We have not tested it with one.
 
@@ -88,6 +90,25 @@ These figures show the size of the credit market, not demand for Mudi. Mudi is n
 
 In our example, moving 5,000 over 24 equal payments from 40% to 25% nominal saves 938.04 in interest, with no fees or insurance. `npm test` checks that number. It is a calculation, not market data.
 
+### How would Mudi make money?
+
+**The lender that wins the borrower pays one fee, only when the loan moves.** Half goes to Mudi. The other half goes to the lender that loses the borrower, for having found and assessed that person first. The borrower pays Mudi nothing. The contract collects and splits the fee [in the same transaction](docs/evidence.md).
+
+That gives a lender one more reason to open a loan that someone else can take: if the borrower leaves, it gets its full balance and a share of the fee.
+
+The idea has precedent. In Brazil's traditional portability process, the new lender [reimburses the original one for origination costs](https://www2.nuclea.com.br/SAP/INFO-NUCLEA%20CTC-013-2023%20-%20Atualiza%C3%A7%C3%A3o%20do%20RCO%20da%20Portabilidade%20de%20Cr%C3%A9dito.pdf), and [cannot pass that cost on to the borrower](https://www.normasbrasil.com.br/norma/resolucao-5057-2022_439765.html) (both in Portuguese). Fintechs there argue that it [makes switching expensive](https://finsidersbrasil.com.br/reportagem-exclusiva-fintechs/portabilidade-de-credito-no-open-finance-tira-entraves-para-fomentar-concorrencia/), so the rate is fixed when the contract is deployed, cannot be above 5%, and both lenders know it when the loan opens.
+
+The demo charges 2%. For a balance of 4,005 moving from 40% to 25%, with interest over 24 equal payments calculated like the example above:
+
+| Who | What happens |
+|---|---|
+| New lender | Pays a fee of 80 and expects 1,125 in interest, before defaults and funding costs |
+| Current lender | Receives its 4,005 plus 40 |
+| Mudi | Receives 40 |
+| Borrower | Pays no fee and saves 751 in interest |
+
+If the new lender passed the whole fee on through a higher rate, the borrower would still save about 649. The 2% is our assumption. We have not tested it with a lender, or checked with a lawyer what charging it would require in each country.
+
 ## How is this different?
 
 - **From other uncollateralized credit.** Uncollateralized credit already exists on Stellar. Those projects help people get a loan. Mudi helps them leave one for a better rate.
@@ -101,16 +122,19 @@ In our example, moving 5,000 over 24 equal payments from 40% to 25% nominal save
 | Borrower | Spend the borrower's funds, including through `repay`. Together with a willing lender, open a loan or refinance on bad terms, up to 50% a year | Reduce or erase what is owed without paying it |
 | Lender, classic account | Spend the lender's funds, including on new loans, and take the payments it receives or can claim | Change the balance, the rate or the date of a loan |
 | Lender, limited key of a smart account | Send up to the daily limit to anyone, lend within it, and claim payments held for that lender | Go over the limit, or change the account's rules or code |
+| Mudi's fee account | Take the fees it has received or can claim | Change a loan or the fee, or touch money held for a lender |
 | Deployer | Nothing in Mudi. It has no special power | Pause, change or empty the contract |
 
 The demo creates its keys in the browser and keeps them in memory only.
 
-The contract's tests cover missing signatures, accounts that refuse payments, unauthorized borrowers, insufficient funds, repeated refinances and overflow. CI runs them on every push, and the deployed code is [the file CI built](docs/evidence.md).
+The contract's tests cover missing signatures, accounts that refuse payments, unauthorized borrowers, insufficient funds, repeated refinances, how the fee splits and overflow. CI runs them on every push, and the deployed code is [the file CI built](docs/evidence.md).
 
 ## Limitations
 
 - **Payments a lender refuses stay in the contract until it claims them.** We checked this on testnet with [an account that really refuses XLM](docs/evidence.md#a-lender-cannot-block-the-exit). A lender that keeps changing its account at the right moment could still delay a payment.
 - **The smart account code is not ours.** It is OpenZeppelin's, version 0.8.0. OpenZeppelin [audited a 0.8.0 release candidate](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/audits/Stellar%20Contracts%20Library%20v0.8.0%20Audit.pdf). The released version we use includes later changes. Signing with a fingerprint is possible with it, but we have not built that.
+- **The fee can be avoided.** A new lender could lend to the borrower with `open_loan` and trust them to repay the old loan. That takes two steps, and the lender carries the risk in between.
+- **Nobody can spend the test fees.** The key of the fee account on testnet was discarded when we deployed.
 - **Other assets need their own review.** The issuer of an asset such as USDC could freeze the contract's address, which would stop every payment. The demo uses XLM, which has no issuer. [ADR 0001](docs/adr/0001-loan-contract.md#consequences) has the details.
 - It works only for loans opened in Mudi, not for existing debts.
 - The legal agreement would have to recognize this record as the valid balance.

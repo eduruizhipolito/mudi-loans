@@ -6,7 +6,7 @@ Status: accepted, December 27, 2026
 
 A borrower who finds a cheaper loan still needs the current lender to state the balance, take the payment and confirm the cancellation. That lender has no incentive to hurry. Mudi keeps the balance in a contract so a new lender can pay it and take over in one transaction.
 
-Mudi does not lend or assess borrowers. It keeps money only when a lender's account refuses a payment, and only for that lender.
+Mudi does not lend or assess borrowers. It keeps money only when an account refuses a payment, and only for that account.
 
 ## Decision
 
@@ -16,9 +16,9 @@ One Soroban contract with no administrator and no upgrade function.
 
 | Data | Storage | Reason |
 |---|---|---|
-| Token, period length, next loan id | instance | Small and global |
+| Token, period length, fee, fee account, next loan id | instance | Small and global |
 | `Loan(id)` | persistent, one entry per loan | Must not be lost, and loans do not contend with each other |
-| `Held(lender)` | persistent, one entry per lender with money to claim | Must not be lost. `claim` deletes it |
+| `Held(address)` | persistent, one entry per lender, or fee account, with money to claim | Must not be lost. `claim` deletes it |
 
 A closed loan keeps its original `principal` for history. Its `outstanding` and `accrued_interest` are zero, so `payoff_amount` returns 0.
 
@@ -57,10 +57,10 @@ The new loan's principal is the full payoff, so interest owed on the old loan be
 | `open_loan` | Lender | The terms, and the transfer of the principal |
 | | Borrower | The terms |
 | `repay` | Borrower | The payment, and its transfer to Mudi |
-| `refinance` | New lender | The new terms, and the transfer of the exact payoff to Mudi |
+| `refinance` | New lender | The new terms, and the transfer of the exact payoff plus the fee to Mudi |
 | | Borrower | The new terms, including `max_payoff` |
 | | Previous lender | Nothing. It accepted this rule in `open_loan` |
-| `claim` | Lender | The address that receives its money |
+| `claim` | Lender, or the fee account | The address that receives its money |
 
 The `borrower` argument must match the borrower stored in the loan. A valid signature only proves control of an address, not that the address owes the loan.
 
@@ -73,6 +73,22 @@ The payer signs the same transfer in both cases. The entries the transaction wri
 The transfer to the lender carries the loan's number. Stellar lets a transfer name an address together with a number, for accounts ([CAP-67](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0067.md)) and for contracts ([CAP-84](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md), since Protocol 30). The money reaches the same balance and the asset publishes the number as `to_muxed_id`. A lender with many loans can match each payment from the asset's events alone, without following Mudi. The previous lender receives a refinance with the number of the loan it closes. Nobody signs anything different, because Mudi makes that transfer.
 
 The SDK only builds these addresses from text, so `reference.rs` writes their serialized form. An asset that does not accept them would refuse every transfer and Mudi would hold all the payments. The Stellar Asset Contract, which the demo uses, accepts them.
+
+### The fee for moving a loan
+
+```text
+fee     = floor(payoff * fee_bps / 10,000)
+to Mudi = floor(fee / 2)
+to the previous lender = fee - to Mudi
+```
+
+The new lender pays the payoff and the fee in one transfer. The contract sends the payoff and the lender's half to the previous lender together, and the other half to Mudi's fee account. `open_loan` and `repay` have no fee.
+
+- **The borrower does not owe the fee.** The new loan's principal is the payoff alone, and `max_payoff` limits only that. The new lender's cost is bounded too, because it signs the exact total. It could still ask for a higher rate to recover the fee.
+- **The fee cannot change.** The constructor sets it, up to 5%, together with the account that receives Mudi's half. A lender can read `fee_bps` before it opens a loan. Another fee needs another deployment, so the contract still has no administrator.
+- **The fee account cannot stop a refinance.** If it refuses its half, Mudi keeps it to be claimed, as with a lender.
+
+Half goes to the previous lender because it found and assessed the borrower, and because a lender needs a reason to open a loan that others can take.
 
 ### Balance changes between signing and execution
 
@@ -87,9 +103,10 @@ This is why interest accrues by whole periods and not by the second. `max_payoff
 ## Consequences
 
 - **A lender cannot stop a payment by making its account refuse it.** A classic account (`G...`) can do that. With an issued asset such as USDC it can delete its trustline or lower its limit. With XLM it can place an offer to buy so much XLM that there is no room for the payment. In both cases Mudi keeps the payment and the loan moves on. A lender that changes its account again and again, at the right moment each time, could still delay a payment. We [checked the XLM case on testnet](../evidence.md#a-lender-cannot-block-the-exit).
-- **The contract can hold funds.** Only `claim` takes them out, only with the signature of the lender they belong to, and it can send them to any address except the contract. Tokens that someone sends directly to the contract address are lost.
+- **The contract can hold funds.** Only `claim` takes them out, only with the signature of the account they belong to, and it can send them to any address except the contract. Tokens that someone sends directly to the contract address are lost.
 - **An asset with an issuer needs its own review.** The issuer could freeze the contract's address, which would stop all payments. If the asset requires authorization, the issuer must first authorize the contract. A lender that the issuer froze could still claim at another address. XLM has no issuer, so none of this applies to the demo.
 - Loan ids are sequential, and a Stellar transaction declares the entries it will write before it runs. If two loans open in the same ledger, one takes the id that both expected and the other fails without moving funds. The client simulates and signs again. A busy production deployment would need ids that do not depend on a shared counter.
+- **The fee can be avoided.** The new lender can send a loan to the borrower with `open_loan`, who then repays the old one. It saves the fee and gives up the guarantee that the old loan is paid.
 - The contract does not enforce an installment schedule. Equal monthly payments through `repay` amortize the loan as the French method does, because interest is charged on the outstanding principal and each payment covers interest first.
 
 ## Alternatives considered
