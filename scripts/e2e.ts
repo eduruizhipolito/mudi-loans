@@ -5,7 +5,6 @@
 import assert from "node:assert/strict";
 import {
   Asset,
-  Horizon,
   type Keypair,
   Operation,
   Transaction,
@@ -13,6 +12,7 @@ import {
   contract,
   inspectAuthEntry,
   rpc,
+  scValToNative,
 } from "@stellar/stellar-sdk";
 import deployment from "../deployments/testnet.json" with { type: "json" };
 import { classicAccount } from "../client/lender.ts";
@@ -79,6 +79,18 @@ async function signersOf(hash: string): Promise<string[]> {
   return [transaction.source, ...entries.flatMap(({ address }) => address ?? [])];
 }
 
+/** The loan number the asset published with the payment to `lender`. */
+async function numberSeenBy(lender: string, hash: string): Promise<bigint | undefined> {
+  const found = await server.getTransaction(hash);
+  assert(found.status === rpc.Api.GetTransactionStatus.SUCCESS);
+  for (const event of (found.events?.contractEventsXdr ?? []).flat()) {
+    const [kind, , to] = event.body.v0.topics.map((topic) => scValToNative(topic));
+    if (kind !== "transfer" || to !== lender) continue;
+    return scValToNative(event.body.v0.data).to_muxed_id;
+  }
+  return undefined;
+}
+
 console.log(`Mudi end to end on testnet\n${contractUrl(contractId)}\n`);
 const [mudi, ana, lenderA, lenderB, lenderC] = await Promise.all([
   Mudi.connect(contractId),
@@ -110,6 +122,8 @@ for (const start = Date.now(); owed === PRINCIPAL; owed = await mudi.payoff(oldL
 step(`Balance after a whole period: ${xlm(owed)}`);
 const repaid = await mudi.repay(ana, oldLoan, PAYMENT);
 step(`Ana paid ${xlm(PAYMENT)}, ${xlm(repaid.result)} left`, repaid.hash);
+assert.equal(await numberSeenBy(lenderA.address, repaid.hash), oldLoan);
+step(`The payment reached lender A with the number ${oldLoan}`);
 
 console.log("\n3. Lender B offers 25% and Ana accepts");
 const offer = { rateBps: 2_500, dueAt };
@@ -129,6 +143,7 @@ step(`Lender A received ${xlm(refinanced.payoff)} and loan ${newLoan} opened`, r
 
 const signers = await signersOf(refinanced.hash);
 assert.deepEqual(new Set(signers), new Set([id(ana), lenderB.address]));
+assert.equal(await numberSeenBy(lenderA.address, refinanced.hash), oldLoan);
 step("Signed by Ana and lender B only. Lender A signed nothing.");
 
 const [before, after] = await Promise.all([mudi.loan(oldLoan), mudi.loan(newLoan)]);
@@ -159,6 +174,9 @@ step(`Refused: ${xlm(PRINCIPAL)} more in the same day. Stopped in simulation.`);
 console.log("\n6. Lender C makes its account refuse payments, and Ana leaves anyway");
 const trap = await mudi.openLoan(classicAccount(lenderC), ana, PAYMENT, { rateBps: 4_000, dueAt });
 step(`Loan ${trap.result} opened with lender C, ${xlm(PAYMENT)}`, trap.hash);
+const delivered = await mudi.repay(ana, trap.result, UNIT);
+assert.equal(await numberSeenBy(id(lenderC), delivered.hash), trap.result);
+step(`Ana paid ${xlm(UNIT)}. It reached lender C with the number ${trap.result}`, delivered.hash);
 step("Lender C offers to buy so much XLM that its payments do not fit", await refusePayments(lenderC));
 const blockedBalance = await balance(id(lenderC));
 const smallPayment = 100n * UNIT;
@@ -190,11 +208,10 @@ console.log("\nAll checks passed.");
  * reserves room for it. This one leaves room for about 10 XLM.
  */
 async function refusePayments(lender: Keypair): Promise<string> {
-  const horizon = new Horizon.Server("https://horizon-testnet.stellar.org");
   const room = 2n ** 63n - 1n - (await balance(id(lender)));
   const buyAmount = room - 10n * UNIT;
   const digits = buyAmount.toString();
-  const transaction = new TransactionBuilder(await horizon.loadAccount(id(lender)), {
+  const transaction = new TransactionBuilder(await server.getAccount(id(lender)), {
     fee: MAX_FEE,
     networkPassphrase: NETWORK_PASSPHRASE,
   })
@@ -209,7 +226,10 @@ async function refusePayments(lender: Keypair): Promise<string> {
     .setTimeout(120)
     .build();
   transaction.sign(lender);
-  return (await horizon.submitTransaction(transaction)).hash;
+  const { hash } = await server.sendTransaction(transaction);
+  const { status } = await server.pollTransaction(hash, { attempts: 60 });
+  assert.equal(status, rpc.Api.GetTransactionStatus.SUCCESS);
+  return hash;
 }
 
 /** A period can end between signing and sending. Then both sign again. */

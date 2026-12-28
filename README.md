@@ -54,6 +54,8 @@ Payments to a lender pass through the contract and reach the lender in the same 
 
 [ADR 0001](docs/adr/0001-loan-contract.md) covers storage, interest, authorization and the alternatives we discarded.
 
+Each payment reaches the lender with the loan's number attached, so a lender with many loans can tell what it is for by watching its own account. This uses numbered addresses, which Stellar has for accounts and, [since Protocol 30](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md), for contracts. Payments taken with `claim` arrive as one amount, without a number.
+
 ### Lenders with smart accounts
 
 A lender can use a classic Stellar account or a smart account, which is a contract that sets its own rules for signing. In the demo both lenders use [OpenZeppelin's smart account](https://docs.openzeppelin.com/stellar-contracts/accounts/authorization-flow). The key lender B lends with can pay out up to 6,000 a day. Ask it for a second loan that goes over that and [its own account refuses](docs/evidence.md#lenders-with-smart-accounts), not Mudi.

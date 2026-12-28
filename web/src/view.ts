@@ -219,6 +219,10 @@ function payScene(story: Story, actions: Actions): Scene {
         Interest is added every ${deployment.periodSeconds} seconds in this demo, so you can watch
         it grow. In real use it would be once a day. A payment covers interest first.
       </p>
+      <p>
+        The payment carries the number of this loan, ${story.current?.id}. A lender with many loans
+        can tell what each payment is for.
+      </p>
     `,
   };
 }

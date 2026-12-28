@@ -138,7 +138,7 @@ export class Story {
       this.payment = amount;
       const { result: left, hash } = await mudi.repay(ana, current.id, amount);
       this.current = { ...current, outstanding: left, payoff: left };
-      this.#receipt("Payment made", `Ana sent ${units(amount)} to Lender A`, hash);
+      this.#receipt("Payment made", `Ana sent ${units(amount)} to Lender A for loan ${current.id}`, hash);
       this.step = "offer";
     });
 
@@ -166,7 +166,7 @@ export class Story {
         payoff: sent.payoff,
       };
       this.paidOff = sent.payoff;
-      this.#receipt("Lender changed", `Lender B sent ${units(sent.payoff)} to Lender A`, sent.hash);
+      this.#receipt("Lender changed", `Lender B sent ${units(sent.payoff)} to Lender A for loan ${current.id}`, sent.hash);
       this.step = "closed";
     });
 

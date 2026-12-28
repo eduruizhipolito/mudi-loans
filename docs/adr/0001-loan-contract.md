@@ -70,6 +70,10 @@ The `borrower` argument must match the borrower stored in the loan. A valid sign
 
 The payer signs the same transfer in both cases. The entries the transaction writes do differ, and Stellar fixes them before it runs. If the lender's account starts or stops accepting payments between the simulation and the execution, the network undoes the transaction and no funds move except the fee. The client simulates and signs again.
 
+The transfer to the lender carries the loan's number. Stellar lets a transfer name an address together with a number, for accounts ([CAP-67](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0067.md)) and for contracts ([CAP-84](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md), since Protocol 30). The money reaches the same balance and the asset publishes the number as `to_muxed_id`. A lender with many loans can match each payment from the asset's events alone, without following Mudi. The previous lender receives a refinance with the number of the loan it closes. Nobody signs anything different, because Mudi makes that transfer.
+
+The SDK only builds these addresses from text, so `reference.rs` writes their serialized form. An asset that does not accept them would refuse every transfer and Mudi would hold all the payments. The Stellar Asset Contract, which the demo uses, accepts them.
+
 ### Balance changes between signing and execution
 
 The new lender signs the transfer of an exact amount. If a period ends, or the borrower makes a payment, before the transaction executes, the amount no longer matches and the whole transaction fails. Nothing moves. The client must simulate again and ask for new signatures.
