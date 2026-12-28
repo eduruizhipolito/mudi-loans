@@ -16,4 +16,5 @@ pub enum Error {
     Overpayment = 10,
     PayoffExceedsMax = 11,
     Overflow = 12,
+    NothingToClaim = 13,
 }

@@ -13,6 +13,7 @@ pub enum DataKey {
     PeriodSeconds,
     NextLoanId,
     Loan(u64),
+    Held(Address),
 }
 
 pub fn initialize(env: &Env, token: &Address, period_seconds: u64) {
@@ -53,6 +54,31 @@ pub fn add_loan(env: &Env, loan: &Loan) -> Result<u64, Error> {
     env.storage().instance().set(&DataKey::NextLoanId, &next);
     save_loan(env, loan_id, loan);
     Ok(loan_id)
+}
+
+/// Payments kept for a lender whose account refused them.
+pub fn held(env: &Env, lender: &Address) -> i128 {
+    env.storage()
+        .persistent()
+        .get(&DataKey::Held(lender.clone()))
+        .unwrap_or(0)
+}
+
+pub fn add_held(env: &Env, lender: &Address, amount: i128) -> Result<(), Error> {
+    let total = held(env, lender)
+        .checked_add(amount)
+        .ok_or(Error::Overflow)?;
+    let key = DataKey::Held(lender.clone());
+    let persistent = env.storage().persistent();
+    persistent.set(&key, &total);
+    persistent.extend_ttl(&key, EXTEND_BELOW, EXTEND_TO);
+    Ok(())
+}
+
+pub fn clear_held(env: &Env, lender: &Address) {
+    env.storage()
+        .persistent()
+        .remove(&DataKey::Held(lender.clone()));
 }
 
 /// The constructor writes these keys and nothing removes them.

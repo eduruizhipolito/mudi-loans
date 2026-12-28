@@ -1,5 +1,6 @@
 extern crate std;
 
+mod held;
 mod interest;
 mod invariants;
 mod open;
@@ -7,7 +8,7 @@ mod refinance;
 mod repay;
 
 use soroban_sdk::{
-    testutils::{Address as _, Ledger as _, MockAuth, MockAuthInvoke},
+    testutils::{Address as _, IssuerFlags, Ledger as _, MockAuth, MockAuthInvoke},
     token::{StellarAssetClient, TokenClient},
     Address, Env, IntoVal, InvokeError, Val, Vec,
 };
@@ -51,7 +52,9 @@ impl Setup {
         env.ledger().set_timestamp(START);
 
         let issuer = Address::generate(&env);
-        let asset = env.register_stellar_asset_contract_v2(issuer).address();
+        let sac = env.register_stellar_asset_contract_v2(issuer);
+        sac.issuer().set_flag(IssuerFlags::RevocableFlag);
+        let asset = sac.address();
         let contract = env.register(Mudi, (asset.clone(), PERIOD));
         let setup = Self {
             mudi: MudiClient::new(&env, &contract),
@@ -71,6 +74,14 @@ impl Setup {
     pub fn fund(&self, to: &Address, amount: i128) {
         self.env.mock_all_auths();
         StellarAssetClient::new(&self.env, &self.token.address).mint(to, &amount);
+        self.env.set_auths(&[]);
+    }
+
+    /// Makes an account refuse incoming funds, or accept them again.
+    pub fn set_can_receive(&self, account: &Address, can_receive: bool) {
+        self.env.mock_all_auths();
+        StellarAssetClient::new(&self.env, &self.token.address)
+            .set_authorized(account, &can_receive);
         self.env.set_auths(&[]);
     }
 
@@ -219,7 +230,6 @@ impl Open {
 #[derive(Clone)]
 pub struct Repay {
     pub borrower: Address,
-    pub lender: Address,
     pub loan_id: u64,
     pub amount: i128,
 }
@@ -228,7 +238,6 @@ impl Repay {
     pub fn by_ana(s: &Setup, loan_id: u64, amount: i128) -> Self {
         Self {
             borrower: s.ana.clone(),
-            lender: s.mudi.get_loan(&loan_id).lender,
             loan_id,
             amount,
         }
@@ -239,7 +248,7 @@ impl Repay {
             signer: self.borrower.clone(),
             function: "repay",
             args: (self.borrower.clone(), self.loan_id, self.amount).into_val(&s.env),
-            transfer: Some((self.borrower.clone(), self.lender.clone(), self.amount)),
+            transfer: Some((self.borrower.clone(), s.mudi.address.clone(), self.amount)),
         }
     }
 
@@ -262,8 +271,7 @@ pub struct Refinance {
     pub rate_bps: u32,
     pub due_at: u64,
     pub max_payoff: i128,
-    /// Who the new lender agrees to pay, and how much.
-    pub previous_lender: Address,
+    /// The exact amount the new lender agrees to pay.
     pub signed_payoff: i128,
 }
 
@@ -278,7 +286,6 @@ impl Refinance {
             rate_bps: RATE_B,
             due_at: DUE,
             max_payoff: payoff + UNIT * 100,
-            previous_lender: s.mudi.get_loan(&loan_id).lender,
             signed_payoff: payoff,
         }
     }
@@ -303,7 +310,7 @@ impl Refinance {
             args: self.args(s),
             transfer: Some((
                 self.new_lender.clone(),
-                self.previous_lender.clone(),
+                s.mudi.address.clone(),
                 self.signed_payoff,
             )),
         }

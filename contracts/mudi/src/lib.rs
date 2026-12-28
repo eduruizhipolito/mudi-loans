@@ -9,7 +9,9 @@ mod test;
 mod types;
 
 pub use errors::Error;
-pub use events::{LoanOpened, LoanRefinanced, LoanRepaid, PaymentMade};
+pub use events::{
+    LoanOpened, LoanRefinanced, LoanRepaid, PaymentClaimed, PaymentHeld, PaymentMade,
+};
 pub use types::{Loan, LoanStatus};
 
 use soroban_sdk::{contract, contractimpl, panic_with_error, token::TokenClient, Address, Env};
@@ -86,7 +88,7 @@ impl Mudi {
             loan.status = LoanStatus::Repaid;
         }
         storage::save_loan(&env, loan_id, &loan);
-        pay(&env, &borrower, &loan.lender, amount);
+        pay_lender(&env, loan_id, &borrower, &loan.lender, amount)?;
 
         PaymentMade {
             loan_id,
@@ -144,7 +146,7 @@ impl Mudi {
             Some(loan_id),
         );
         let new_loan_id = storage::add_loan(&env, &new)?;
-        pay(&env, &new_lender, &old.lender, payoff);
+        pay_lender(&env, loan_id, &new_lender, &old.lender, payoff)?;
 
         LoanRefinanced {
             previous_loan_id: loan_id,
@@ -158,6 +160,25 @@ impl Mudi {
         }
         .publish(&env);
         Ok(new_loan_id)
+    }
+
+    /// Sends a lender the payments its account refused, to the address it picks.
+    pub fn claim(env: Env, lender: Address, to: Address) -> Result<i128, Error> {
+        lender.require_auth();
+        let amount = storage::held(&env, &lender);
+        if amount == 0 {
+            return Err(Error::NothingToClaim);
+        }
+        storage::clear_held(&env, &lender);
+        pay(&env, &env.current_contract_address(), &to, amount);
+
+        PaymentClaimed { lender, to, amount }.publish(&env);
+        Ok(amount)
+    }
+
+    /// What a lender can take with `claim`.
+    pub fn held_amount(env: Env, lender: Address) -> i128 {
+        storage::held(&env, &lender)
     }
 
     /// The loan as last written. Interest since then shows in `payoff_amount`.
@@ -231,7 +252,38 @@ fn active_loan(env: &Env, loan_id: u64, borrower: &Address) -> Result<Loan, Erro
     Ok(loan)
 }
 
-/// Moves funds from one party to another. The contract is never either of them.
+/// Pays a lender through Mudi, in this same call. If the lender's account
+/// refuses the money, Mudi keeps it for that lender instead of failing, so a
+/// lender cannot trap a borrower by making its account unable to receive.
+///
+/// The payer always signs a transfer to Mudi. Paying the lender directly would
+/// need a different signature when the account refuses, and a lender could
+/// spoil it by changing its account after the others sign.
+fn pay_lender(
+    env: &Env,
+    loan_id: u64,
+    from: &Address,
+    lender: &Address,
+    amount: i128,
+) -> Result<(), Error> {
+    let mudi = env.current_contract_address();
+    pay(env, from, &mudi, amount);
+    let delivered =
+        TokenClient::new(env, &storage::token(env)).try_transfer(&mudi, lender, &amount);
+    if let Ok(Ok(())) = delivered {
+        return Ok(());
+    }
+
+    storage::add_held(env, lender, amount)?;
+    PaymentHeld {
+        loan_id,
+        lender: lender.clone(),
+        amount,
+    }
+    .publish(env);
+    Ok(())
+}
+
 fn pay(env: &Env, from: &Address, to: &Address, amount: i128) {
     TokenClient::new(env, &storage::token(env)).transfer(from, to, &amount);
 }

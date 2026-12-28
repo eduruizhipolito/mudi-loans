@@ -24,7 +24,7 @@ fn a_payment_covers_interest_before_principal() {
 }
 
 #[test]
-fn a_payment_goes_straight_to_the_lender() {
+fn a_payment_reaches_the_lender_in_the_same_call() {
     let s = Setup::new();
     let loan_id = s.open_default();
     let [ana, lender_a, lender_b, contract] = s.balances();

@@ -3,7 +3,7 @@ use crate::{LoanOpened, LoanRefinanced, LoanRepaid, PaymentMade};
 use soroban_sdk::{testutils::Events as _, Event as _};
 
 #[test]
-fn the_contract_never_holds_funds() {
+fn the_contract_holds_nothing_while_lenders_can_receive() {
     let s = Setup::new();
     let held = || s.token.balance(&s.mudi.address);
 

@@ -24,6 +24,26 @@ pub struct PaymentMade {
     pub principal_paid: i128,
 }
 
+/// The lender's account refused a payment, so Mudi keeps it until `claim`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaymentHeld {
+    #[topic]
+    pub loan_id: u64,
+    #[topic]
+    pub lender: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PaymentClaimed {
+    #[topic]
+    pub lender: Address,
+    pub to: Address,
+    pub amount: i128,
+}
+
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LoanRepaid {
