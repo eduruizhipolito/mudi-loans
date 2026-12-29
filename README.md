@@ -86,7 +86,7 @@ Open finance in Latin America is moving from sharing data to moving loans.
 - **Colombia: rules issued.** Decree 977 of August 2026 covers moving consumer loans between lenders and gives the original one three business days to certify the debt. The technical standards are still pending ([decree](https://www.alcaldiabogota.gov.co/sisjur/normas/Norma1.jsp?i=193877&dt=S), in Spanish).
 - **Peru: in draft.** The regulator's open finance proposal would take effect in January 2028. It lists loan portability, with no date yet ([Open Finance Institute](https://openfinance.institute/noticias/open-finance-peru-guia), in Spanish). Consumer credit, including cards and vehicle loans, reached S/ 121.4 billion in October 2026, up 13.8% in a year ([Andina, citing the central bank](https://andina.pe/agencia/noticia-bcr-credito-consumo-se-incrementa-138-interanual-octubre-1103529.aspx), in Spanish).
 
-These figures show the size of the credit market, not demand for Mudi. Mudi is not connected to any open finance system. It explores the next step: a loan whose balance any lender can check and pay without waiting for the original one.
+These figures show the size of the credit market, not demand for Mudi. Mudi is not connected to any open finance system. It explores the next step: a loan whose balance any lender can check, and that a lender the borrower chooses can pay without waiting for the original one.
 
 In our example, moving 5,000 over 24 equal payments from 40% to 25% nominal saves 938.04 in interest, with no fees or insurance. `npm test` checks that number. It is a calculation, not market data.
 
@@ -96,7 +96,7 @@ In our example, moving 5,000 over 24 equal payments from 40% to 25% nominal save
 
 That gives a lender one more reason to open a loan that someone else can take: if the borrower leaves, it gets its full balance and a share of the fee.
 
-The idea has precedent. In Brazil's traditional portability process, the new lender [reimburses the original one for origination costs](https://www2.nuclea.com.br/SAP/INFO-NUCLEA%20CTC-013-2023%20-%20Atualiza%C3%A7%C3%A3o%20do%20RCO%20da%20Portabilidade%20de%20Cr%C3%A9dito.pdf), and [cannot pass that cost on to the borrower](https://www.normasbrasil.com.br/norma/resolucao-5057-2022_439765.html) (both in Portuguese). Fintechs there argue that it [makes switching expensive](https://finsidersbrasil.com.br/reportagem-exclusiva-fintechs/portabilidade-de-credito-no-open-finance-tira-entraves-para-fomentar-concorrencia/), so the rate is fixed when the contract is deployed, cannot be above 5%, and both lenders know it when the loan opens.
+The idea has precedent. In Brazil's traditional portability process, the original lender may require the new one to [reimburse its origination costs](https://www2.nuclea.com.br/SAP/INFO-NUCLEA%20CTC-013-2023%20-%20Atualiza%C3%A7%C3%A3o%20do%20RCO%20da%20Portabilidade%20de%20Cr%C3%A9dito.pdf), and the new one [cannot pass that cost on to the borrower](https://www.normasbrasil.com.br/norma/resolucao-5057-2022_439765.html) (both in Portuguese). Fintechs there argue that it [makes switching expensive](https://finsidersbrasil.com.br/reportagem-exclusiva-fintechs/portabilidade-de-credito-no-open-finance-tira-entraves-para-fomentar-concorrencia/), so the rate is fixed when the contract is deployed, cannot be above 5%, and both lenders know it when the loan opens.
 
 The demo charges 2%. For a balance of 4,005 moving from 40% to 25%, with interest over 24 equal payments calculated like the example above:
 
@@ -107,7 +107,7 @@ The demo charges 2%. For a balance of 4,005 moving from 40% to 25%, with interes
 | Mudi | Receives 40 |
 | Borrower | Pays no fee and saves 751 in interest |
 
-If the new lender passed the whole fee on through a higher rate, the borrower would still save about 649. The 2% is our assumption. We have not tested it with a lender, or checked with a lawyer what charging it would require in each country.
+If the new lender passed the whole fee on through a higher rate, the borrower would still save about 649. The 2% is our assumption. For comparison, the Brazilian reimbursement for a personal loan of R$ 5,000 was R$ 94, or 1.9%, in the July 2023 table linked above. There, all of it goes to the original lender. We have not tested it with a lender, or checked with a lawyer what charging it would require in each country.
 
 ## How is this different?
 
@@ -121,7 +121,7 @@ If the new lender passed the whole fee on through a higher rate, the borrower wo
 |---|---|---|
 | Borrower | Spend the borrower's funds, including through `repay`. Together with a willing lender, open a loan or refinance on bad terms, up to 50% a year | Reduce or erase what is owed without paying it |
 | Lender, classic account | Spend the lender's funds, including on new loans, and take the payments it receives or can claim | Change the balance, the rate or the date of a loan |
-| Lender, limited key of a smart account | Send up to the daily limit to anyone, lend within it, and claim payments held for that lender | Go over the limit, or change the account's rules or code |
+| Lender, limited key of a smart account | Send up to the daily limit to anyone, lend within it, and claim payments held for that lender, to any address and without a limit | Pay out more than the daily limit from the account itself, or change the account's rules or code |
 | Mudi's fee account | Take the fees it has received or can claim | Change a loan or the fee, or touch money held for a lender |
 | Deployer | Nothing in Mudi. It has no special power | Pause, change or empty the contract |
 
@@ -134,6 +134,7 @@ The contract's tests cover missing signatures, accounts that refuse payments, un
 - **Payments a lender refuses stay in the contract until it claims them.** We checked this on testnet with [an account that really refuses XLM](docs/evidence.md#a-lender-cannot-block-the-exit). A lender that keeps changing its account at the right moment could still delay a payment.
 - **The smart account code is not ours.** It is OpenZeppelin's, version 0.8.0. OpenZeppelin [audited a 0.8.0 release candidate](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/audits/Stellar%20Contracts%20Library%20v0.8.0%20Audit.pdf). The released version we use includes later changes. Signing with a fingerprint is possible with it, but we have not built that.
 - **The fee can be avoided.** A new lender could lend to the borrower with `open_loan` and trust them to repay the old loan. That takes two steps, and the lender carries the risk in between.
+- **The new lender's signature lasts about five minutes.** We chose a short limit because it approves an exact amount. If interest is added first, it has to sign again. Offers that stay open for days are not built.
 - **Nobody can spend the test fees.** The key of the fee account on testnet was discarded when we deployed.
 - **Other assets need their own review.** The issuer of an asset such as USDC could freeze the contract's address, which would stop every payment. The demo uses XLM, which has no issuer. [ADR 0001](docs/adr/0001-loan-contract.md#consequences) has the details.
 - It works only for loans opened in Mudi, not for existing debts.
