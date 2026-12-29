@@ -373,6 +373,11 @@ input[aria-invalid="true"] + .quiet {
   color: #ffffff;
 }
 
+.bars .c {
+  background: var(--money);
+  color: var(--ink);
+}
+
 .status:not(:has(*)) {
   display: none;
 }

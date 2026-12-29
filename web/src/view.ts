@@ -8,11 +8,15 @@ import {
   type Busy,
   EXTRA_LOAN,
   LIMIT_B,
+  MAX_OFFER,
   MAX_PAYMENT,
   MIN_PAYMENT,
+  OFFER_DAYS,
   PRINCIPAL,
   RATE_A,
   RATE_B,
+  RATE_C,
+  SET_ASIDE,
   type Story,
   payoffLimit,
   switchFee,
@@ -23,7 +27,7 @@ const REPOSITORY = "https://github.com/eduruizhipolito/mudi-loans";
 
 const PROGRESS: Record<Busy, string> = {
   funding: "Creating the accounts of Ana and Lender A…",
-  limiting: "Lender B is putting a daily limit on its account…",
+  offering: "Two lenders are setting their money aside for Ana. This can take half a minute…",
   preparing: "Preparing the transaction…",
   signing: "Waiting for the signatures…",
   sending: "Signed. Sending the payment and waiting for Stellar to confirm…",
@@ -134,7 +138,7 @@ function captions(story: Story) {
     ana: deciding
       ? `${money(monthly(story, RATE_A))} a month over ${MONTHS} months`
       : `Received ${amount(PRINCIPAL)}`,
-    b: deciding ? `Offers ${rate(RATE_B)} for the same ${owed}` : "Not in the story yet",
+    b: deciding && story.offers.length > 0 ? `Offers ${rate(RATE_B)} for the same ${owed}` : "Getting ready",
   };
 }
 
@@ -166,7 +170,7 @@ function startScene(story: Story): Scene {
       ${heading("Leave your loan without asking your lender")}
       <p>
         Ana’s balance lives in a Stellar contract. A lender with a better rate can pay it and take
-        over in one transaction. You sign for all three people. Both lenders use smart accounts.
+        over in one transaction. You play Ana and the lenders.
       </p>
       ${button(story, "Create the test accounts", story.begin)}
     `,
@@ -175,7 +179,7 @@ function startScene(story: Story): Scene {
       <ol class="plan">
         <li>Lend ${amount(PRINCIPAL)} to Ana as Lender A</li>
         <li>Pay part of it as Ana</li>
-        <li>Move the loan to Lender B at a lower rate</li>
+        <li>Compare the offers of two lenders, and accept the best one with Ana’s signature alone</li>
         <li>Try to pay the old loan, and to borrow more than Lender B’s limit</li>
       </ol>
       <p class="quiet">
@@ -233,31 +237,53 @@ function payScene(story: Story, actions: Actions): Scene {
 }
 
 function offerScene(story: Story): Scene {
+  if (story.offers.length === 0) return waitingScene(story);
   const balance = toNumber(story.current?.payoff ?? 0n);
   const stay = installments(balance, RATE_A).interest;
   const move = installments(balance, RATE_B).interest;
+  const other = installments(balance, RATE_C).interest;
+  const hasC = story.offers.some(({ rateBps }) => rateBps === RATE_C);
   return {
     main: html`
-      ${heading("Ana can move her loan to Lender B")}
+      ${heading(hasC ? "Two lenders compete for Ana’s loan" : "Lender B has an offer for Ana’s loan")}
       <p>
-        Lender B pays off Lender A. Ana keeps owing the same amount, at a lower rate. Lender A does
-        not have to approve it.
+        ${hasC ? `Lender B offers ${rate(RATE_B)} and Lender C offers ${rate(RATE_C)}.` : `Lender B offers ${rate(RATE_B)}.`}
+        The money is already set aside, so Ana can accept for ${OFFER_DAYS} days without waiting for
+        anyone. Lender A does not have to approve it.
       </p>
-      ${button(story, "Review the switch", story.review)}
+      ${button(story, "Review Lender B’s offer", story.review)}
     `,
     side: html`
       <h2>Total interest over ${MONTHS} equal monthly payments</h2>
       <dl class="bars">
         <dt>Lender A</dt>
         <dd class="a">${money(stay)}</dd>
+        ${hasC
+          ? html`<dt>Lender C</dt>
+              <dd class="c" style="width: ${(100 * other) / stay}%">${money(other)}</dd>`
+          : nothing}
         <dt>Lender B</dt>
         <dd class="b" style="width: ${(100 * move) / stay}%">${money(move)}</dd>
       </dl>
       <p>
-        <strong>${money(stay - move)} less interest.</strong> Calculated example at nominal annual
+        <strong>${money(stay - move)} less interest with Lender B.</strong> Calculated example at nominal annual
         rates, without insurance. Lender B pays the ${FEE} fee for the switch, not Ana. The contract does not enforce a monthly schedule.
       </p>
     `,
+  };
+}
+
+function waitingScene(story: Story): Scene {
+  return {
+    main: html`
+      ${heading("Ana’s loan is open to offers")}
+      <p>
+        Any lender can see the balance and offer to take it over. Each one keeps the money for its
+        offer in its own contract.
+      </p>
+      ${story.busy ? nothing : button(story, "Look for offers again", story.lookForOffers)}
+    `,
+    side: nothing,
   };
 }
 
@@ -279,16 +305,17 @@ function reviewScene(story: Story): Scene {
       </div>
     `,
     side: facts([
+      ["Signatures", html`<strong>Only Ana’s.</strong> Lender B signed when it published the offer`],
       ["Payment", html`<strong>Lender B pays off the ${owed} Ana owes Lender A</strong>`],
       [
         "Fee",
         `Lender B also pays ${FEE}: ${amount(fee.toLender)} to Lender A and ${amount(fee.toMudi)} to Mudi. Ana pays none of it`,
       ],
       ["Old loan", "Closed, with nothing left to pay"],
-      ["New loan", `Ana owes Lender B ${owed} at ${rate(RATE_B)}`],
+      ["New loan", `Ana owes Lender B ${owed} at ${rate(RATE_B)}. Its offer contract collects what she pays`],
       [
         "Lender B",
-        `Uses a smart account. The key it signs with can pay up to ${amount(LIMIT_B)} a day`,
+        `Set ${amount(SET_ASIDE)} aside, for a balance of up to ${amount(MAX_OFFER)} and the fee. It gets back what this does not use`,
       ],
       ["Monthly", `${money(monthly(story, RATE_B))} instead of ${money(monthly(story, RATE_A))}`],
       [
@@ -340,13 +367,13 @@ function extraLoan(story: Story) {
     case "refused":
       return html`<div class="notice" role="alert">
         <strong>Lender B’s own account refused.</strong>
-        It already paid ${amount(story.paidOff + story.fee.toLender + story.fee.toMudi)} today, and
+        It is a smart account and already set ${amount(SET_ASIDE)} aside today, so
         ${amount(EXTRA_LOAN)} more would go over its limit of ${amount(LIMIT_B)}. Mudi did not decide this. No money moved.
       </div>`;
     case "opened":
       return html`<div class="notice" role="alert">
         <strong>Lender B lent ${amount(EXTRA_LOAN)} more.</strong>
-        A day has passed since the switch, so its limit of ${amount(LIMIT_B)} was available again.
+        A day has passed since its offer, so its limit of ${amount(LIMIT_B)} was available again.
       </div>`;
     default:
       return button(story, `Ask Lender B for ${amount(EXTRA_LOAN)} more`, story.askForMore);
@@ -376,7 +403,7 @@ function signatures(signed: boolean) {
     <h2>Who signed the switch</h2>
     ${facts([
       ["Ana", state],
-      ["Lender B", state],
+      ["Lender B", html`<strong>Not needed now.</strong> It signed when it published its offer.`],
       ["Lender A", html`<strong>Not needed.</strong> It accepted this rule when it opened the loan.`],
     ])}
   `;

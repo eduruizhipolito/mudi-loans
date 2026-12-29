@@ -1,6 +1,7 @@
 import type { Keypair } from "@stellar/stellar-sdk";
-import type { Lender } from "../../client/lender.ts";
+import { type Lender, classicAccount } from "../../client/lender.ts";
 import { type Fee, Mudi, feeOn } from "../../client/mudi.ts";
+import { type Offer, Offers, deployOffers, findOffers } from "../../client/offers.ts";
 import { createLimitedAccount, createSmartAccount } from "../../client/smart-account.ts";
 import {
   BalanceChanged,
@@ -12,23 +13,28 @@ import {
   TransferRefused,
   Unconfirmed,
 } from "../../client/transactions.ts";
-import { UNIT, createFundedAccount, transactionUrl } from "../../client/network.ts";
+import { UNIT, createFundedAccount, pause, server, transactionUrl } from "../../client/network.ts";
 import deployment from "../../deployments/testnet.json";
 import { units } from "./format.ts";
 
 export const PRINCIPAL = 5_000n * UNIT;
 export const RATE_A = 4_000;
 export const RATE_B = 2_500;
+export const RATE_C = 3_000;
+/** The highest balance that Lender B and Lender C offer to take over. */
+export const MAX_OFFER = 5_500n * UNIT;
+export const OFFER_DAYS = 3;
 export const MIN_PAYMENT = 1;
 export const MAX_PAYMENT = 2_900;
 /** What Lender B's account lets its lending key pay in a day. */
 export const LIMIT_B = 6_000n * UNIT;
 /**
  * A second loan that Lender B has the funds for, out of its 10,000, but not the
- * limit: Ana still owes at least 2,100 when she switches.
+ * limit: its offer already set 5,610 aside.
  */
 export const EXTRA_LOAN = 4_000n * UNIT;
 const PERIODS_UNTIL_DUE = 730;
+const SECONDS_PER_DAY = 86_400;
 /** Basis points times periods in a year, as in the contract. */
 const INTEREST_DENOMINATOR = 10_000n * 365n;
 
@@ -55,6 +61,9 @@ export interface LoanView {
   payoff: bigint;
 }
 
+/** What Lender B sets aside: the balance it offers to pay and the fee on it. */
+export const SET_ASIDE = MAX_OFFER + (MAX_OFFER * BigInt(deployment.feeBps)) / 10_000n;
+
 /** The fee Lender B pays if Ana switches now. */
 export const switchFee = (payoff: bigint) => feeOn(payoff, deployment.feeBps);
 
@@ -64,7 +73,15 @@ export function payoffLimit({ rateBps, outstanding, payoff }: LoanView): bigint 
   return payoff + (onePeriod + INTEREST_DENOMINATOR - 1n) / INTEREST_DENOMINATOR;
 }
 
-export type Busy = Stage | "funding" | "limiting" | "checking";
+export type Busy = Stage | "funding" | "offering" | "checking";
+
+/** A lender that competes for Ana's loan, and the contract with its offers. */
+interface Competitor {
+  lender: Lender;
+  /** Pays for the transactions that publish its offer. */
+  payer: Keypair;
+  offers: Offers;
+}
 
 /**
  * Everything the page shows, and the only place that changes it.
@@ -86,6 +103,8 @@ export class Story {
   fee: Fee = { toLender: 0n, toMudi: 0n };
   /** The contract refused a payment to the closed loan. */
   oldLoanRefused = false;
+  /** The offers found for Ana's loan, best rate first. */
+  offers: Offer[] = [];
   /** How Lender B's account answered when asked for more than its limit. */
   extraLoan: "refused" | "opened" | undefined;
   current: LoanView | undefined;
@@ -94,9 +113,12 @@ export class Story {
   readonly #onChange: () => void;
   #mudi: Mudi | undefined;
   #accounts: { ana: Keypair; lenderA: Lender } | undefined;
-  #lenderB: Lender | undefined;
-  /** Lender B sets up its account while Ana deals with Lender A. */
-  #settingUpB: Promise<Lender> | undefined;
+  /** Both get ready and publish while Ana deals with Lender A. */
+  readonly #lenderB = once(setUpB);
+  readonly #lenderC = once(setUpC);
+  readonly #published = once(() => this.#publishOffers());
+  #addressB: string | undefined;
+  #sinceLedger = 0;
 
   constructor(onChange: () => void) {
     this.#onChange = onChange;
@@ -104,7 +126,7 @@ export class Story {
 
   address(person: Person): string | undefined {
     if (person === "ana") return this.#accounts?.ana.publicKey();
-    return (person === "lenderA" ? this.#accounts?.lenderA : this.#lenderB)?.address;
+    return person === "lenderA" ? this.#accounts?.lenderA.address : this.#addressB;
   }
 
   review = () => this.#goTo("review");
@@ -112,16 +134,19 @@ export class Story {
 
   begin = () =>
     this.#run("funding", async () => {
-      const [mudi, ana, lenderA] = await Promise.all([
+      const [mudi, ana, lenderA, ledger] = await Promise.all([
         Mudi.connect(deployment.contractId),
         createFundedAccount(),
         createSmartAccount(),
+        server.getLatestLedger(),
       ]);
       mudi.onStage = (stage) => this.#set({ busy: stage, sentUrl: undefined });
       mudi.onSubmitted = (hash) => this.#set({ sentUrl: transactionUrl(hash) });
       this.#mudi = mudi;
       this.#accounts = { ana, lenderA };
-      this.#setUpB().catch(() => {});
+      this.#sinceLedger = ledger.sequence;
+      this.#lenderB().catch(() => {});
+      this.#lenderC().catch(() => {});
       this.step = "open";
     });
 
@@ -134,11 +159,12 @@ export class Story {
       });
       this.current = { id: result, rateBps: RATE_A, outstanding: PRINCIPAL, payoff: PRINCIPAL };
       this.#receipt("Loan opened", `Lender A sent ${units(PRINCIPAL)} to Ana`, hash);
+      this.#published().catch(() => {});
       this.step = "pay";
     });
 
-  pay = (amount: bigint) =>
-    this.#run("preparing", async () => {
+  pay = async (amount: bigint) => {
+    await this.#run("preparing", async () => {
       const { mudi, ana, current } = this.#ready();
       this.payment = amount;
       const { result: left, hash } = await mudi.repay(ana, current.id, amount);
@@ -146,16 +172,25 @@ export class Story {
       this.#receipt("Payment made", `Ana sent ${units(amount)} to Lender A for loan ${current.id}`, hash);
       this.step = "offer";
     });
+    if (this.step === "offer") await this.lookForOffers();
+  };
+
+  lookForOffers = () =>
+    this.#run("offering", async () => {
+      this.offers = await this.#published();
+    });
 
   acceptOffer = () =>
     this.#run("preparing", async () => {
       const { mudi, ana, current } = this.#ready();
-      if (!this.#lenderB) this.#set({ busy: "limiting" });
-      const lenderB = await this.#setUpB();
+      const { offers } = await this.#lenderB();
+      const offer = this.offers.find(({ contractId }) => contractId === offers.contractId);
+      if (!offer) throw new Error("Lender B has no offer for this loan");
+      offers.progress = mudi;
       const reviewed = current.payoff;
       const limit = payoffLimit(current);
-      const sent = await mudi
-        .refinance(lenderB, ana, current.id, { rateBps: RATE_B, dueAt: dueDate() }, limit)
+      const sent = await offers
+        .accept(ana, current.id, offer, limit)
         .catch(async (error: unknown) => {
           // The balance went past what Ana accepted, so she has to see the new one.
           if (error instanceof RejectedInSimulation && error.reason === "PayoffExceedsMax") {
@@ -163,18 +198,18 @@ export class Story {
           }
           throw error;
         });
+      // Interest may have been added between the last read and the switch.
+      const payoff = await mudi.loan(sent.result).then(
+        ({ principal }) => principal,
+        () => reviewed,
+      );
       this.previous = current;
-      this.current = {
-        id: sent.result,
-        rateBps: RATE_B,
-        outstanding: sent.payoff,
-        payoff: sent.payoff,
-      };
-      this.paidOff = sent.payoff;
-      this.fee = sent.fee;
+      this.current = { id: sent.result, rateBps: RATE_B, outstanding: payoff, payoff };
+      this.paidOff = payoff;
+      this.fee = switchFee(payoff);
       this.#receipt(
         "Lender changed",
-        `Lender B sent ${units(sent.payoff + sent.fee.toLender)} to Lender A for loan ${current.id}, and ${units(sent.fee.toMudi)} to Mudi`,
+        `Lender B’s offer sent ${units(payoff + this.fee.toLender)} to Lender A for loan ${current.id}, and ${units(this.fee.toMudi)} to Mudi`,
         sent.hash,
       );
       this.step = "closed";
@@ -199,8 +234,8 @@ export class Story {
       const { mudi, ana } = this.#ready();
       const terms = { rateBps: RATE_B, dueAt: dueDate() };
       try {
-        const { hash } = await mudi.openLoan(await this.#setUpB(), ana, EXTRA_LOAN, terms);
-        // A day after the switch, the limit is available again.
+        const { hash } = await mudi.openLoan((await this.#lenderB()).lender, ana, EXTRA_LOAN, terms);
+        // A day after the offer, the limit is available again.
         this.#receipt("Second loan opened", `Lender B sent ${units(EXTRA_LOAN)} to Ana`, hash);
         this.extraLoan = "opened";
       } catch (error) {
@@ -209,20 +244,43 @@ export class Story {
       }
     });
 
-  /** Starts once. After a failure, the next call starts again. */
-  #setUpB(): Promise<Lender> {
-    this.#settingUpB ??= createLimitedAccount(LIMIT_B).then(
-      (lender) => {
-        this.#lenderB = lender;
-        this.#onChange();
-        return lender;
-      },
-      (cause: unknown) => {
-        this.#settingUpB = undefined;
-        throw new Error("Lender B's account is not ready", { cause });
-      },
+  /** Ends with what anyone can find on the network for this loan. */
+  async #publishOffers(): Promise<Offer[]> {
+    const { id } = this.#ready().current;
+    // Ana can still move her loan if only one of them is ready.
+    const publishing = [
+      this.#publish("Lender B", this.#lenderB(), id, RATE_B),
+      this.#publish("Lender C", this.#lenderC(), id, RATE_C),
+    ];
+    const [fromB, fromC] = await Promise.allSettled(publishing);
+    if (fromB?.status !== "fulfilled") throw fromB?.reason;
+    this.#addressB = (await this.#lenderB()).lender.address;
+    const expected = [fromB, fromC].flatMap((made) =>
+      made?.status === "fulfilled" ? [made.value] : [],
     );
-    return this.#settingUpB;
+    for (let attempt = 1; ; attempt++) {
+      const found = await findOffers(id, this.#sinceLedger);
+      const ours = found.filter(({ contractId }) => expected.includes(contractId));
+      if (ours.length === expected.length) return ours;
+      if (attempt === 5) throw new Error("The network does not show the offers yet");
+      await pause(2_000);
+    }
+  }
+
+  /** Returns the contract that holds the offer. */
+  async #publish(name: string, ready: Promise<Competitor>, loanId: bigint, rateBps: number) {
+    const { lender, payer, offers } = await ready;
+    if (!(await offers.offer(loanId))) {
+      const now = Math.floor(Date.now() / 1_000);
+      const { hash } = await offers.publish(lender, payer, loanId, {
+        maxPayoff: MAX_OFFER,
+        rateBps,
+        dueAt: BigInt(now + 30 * SECONDS_PER_DAY),
+        expiresAt: BigInt(now + OFFER_DAYS * SECONDS_PER_DAY),
+      });
+      this.#receipt("Offer published", `${name} set ${units(SET_ASIDE)} aside for loan ${loanId}`, hash);
+    }
+    return offers.contractId;
   }
 
   /** Reads the balance again. Keeps the last one if the network is busy. */
@@ -283,6 +341,35 @@ export class Story {
   }
 }
 
+/** A smart account with a daily limit. */
+async function setUpB(): Promise<Competitor> {
+  const payer = await createFundedAccount();
+  const { contractId, ...lender } = await createLimitedAccount(LIMIT_B, (account) =>
+    deployOffers(account, payer),
+  );
+  if (!contractId) throw new Error("Lender B has no contract for its offers");
+  return { lender, payer, offers: await Offers.connect(contractId) };
+}
+
+/** A classic account. */
+async function setUpC(): Promise<Competitor> {
+  const payer = await createFundedAccount();
+  const contractId = await deployOffers(payer.publicKey(), payer);
+  return { lender: classicAccount(payer), payer, offers: await Offers.connect(contractId) };
+}
+
+/** Starts once. After a failure, the next call starts again. */
+function once<T>(start: () => Promise<T>): () => Promise<T> {
+  let started: Promise<T> | undefined;
+  return () => {
+    started ??= start().catch((error: unknown) => {
+      started = undefined;
+      throw error;
+    });
+    return started;
+  };
+}
+
 function dueDate(): bigint {
   return BigInt(Math.floor(Date.now() / 1_000) + PERIODS_UNTIL_DUE * deployment.periodSeconds);
 }
@@ -294,6 +381,13 @@ function explain(error: unknown, during: Busy): Notice {
       tone: "problem",
       title: "The test accounts could not be created",
       detail: "No loan exists yet. Wait a minute and try again.",
+    };
+  }
+  if (during === "offering") {
+    return {
+      tone: "problem",
+      title: "The offers are not ready",
+      detail: "Ana’s loan did not change. Wait a moment and look again.",
     };
   }
   if (error instanceof BalanceChanged) {
