@@ -24,6 +24,8 @@ Lender B's account has three rules:
 
 Opening or taking over a loan needs rules 1 and 2 together. The signature names the rule used for each call, so the lending key cannot use the owner's rule. Lender A has only rule 0.
 
+With open offers, the lending key gets one more rule, for calls to that lender's own `offers` contract. Publishing moves money out of the account, so it counts toward the same limit. What comes back can only go to the lender's account. See [ADR 0003](0003-open-offers.md).
+
 ## Consequences
 
 - **The limit belongs to the lender, not to Mudi.** If a loan goes over it, the lender's account refuses and nothing moves.

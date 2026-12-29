@@ -4,14 +4,14 @@ Your right to leave a loan shouldn't depend on the lender who loses when you lea
 
 Most credit projects help people get a loan. Mudi builds the right to leave into the loan itself: from day one, any lender the borrower chooses can pay it off, with no approval from the current one.
 
-Ana owes 5,000 at 40% a year and finds a lender at 25%. She may repay early, but she depends on her current lender to state the balance, take the payment and confirm the cancellation, and that lender has no incentive to hurry. With Mudi, the balance lives in a Stellar contract. The new lender pays it and takes over in one transaction, and the current lender signs nothing at that point because it accepted the rule when it opened the loan.
+Ana owes 5,000 at 40% a year and finds a lender at 25%. She may repay early, but she depends on her current lender to state the balance, take the payment and confirm the cancellation, and that lender has no incentive to hurry. With Mudi, the balance lives in a Stellar contract. Other lenders can see it and leave offers, with the money already set aside. Ana accepts one with her signature alone, and in one transaction her current lender is paid in full and the new one takes over. The current lender signs nothing at that point because it accepted the rule when it opened the loan.
 
 **Status:** hackathon prototype. Testnet only, unaudited, not for real money.
 
 ## Try it
 
-- **[Open the demo](https://eduruizhipolito.github.io/mudi-loans/)**. Use it as Ana and as lender B, with throwaway testnet accounts. Two lenders leave offers for Ana's loan, and she accepts the best one alone. No wallet needed.
-- Contract: [`CC4JSJHX…PTFZ6RPC`](https://stellar.expert/explorer/testnet/contract/CC4JSJHX4FAKSGU4PU77N6NK2ELD7D2IZYEP4GKH5NS4DTMJPTFZ6RPC)
+- **[Open the demo](https://eduruizhipolito.github.io/mudi-loans/)**. Use it as Ana and as lender B, with throwaway testnet accounts. Lender C leaves an offer for Ana's loan, you can beat it as lender B, and Ana accepts the best one alone. No wallet needed.
+- Loans contract: [`CC4JSJHX…PTFZ6RPC`](https://stellar.expert/explorer/testnet/contract/CC4JSJHX4FAKSGU4PU77N6NK2ELD7D2IZYEP4GKH5NS4DTMJPTFZ6RPC). Each lender's offers live in [a contract of its own](docs/evidence.md#open-offers).
 - [A transaction for each step](docs/evidence.md), and the calls the contract refuses
 
 The demo adds interest every 60 seconds so the balance moves while you watch. In production a period would be one day. Amounts are testnet XLM, shown as test units.
@@ -27,9 +27,9 @@ npm ci
 npm run demo
 ```
 
-Open the address it prints. For the same story in the terminal, with a check at every step and a link for every transaction, use `npm run e2e`. `npm run e2e:offers` does the same for open offers. Each takes a few minutes.
+Open the address it prints. To run it in the terminal, with a check at every step and a link for every transaction, use `npm run e2e:offers` for the story in the demo, where Ana accepts an open offer alone. `npm run e2e` covers the direct way, where Ana and the new lender sign together, and a lender that blocks its own account. Each takes a few minutes.
 
-To test and build the contract you need the Rust toolchain pinned in `rust-toolchain.toml` and [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30.0.1:
+To test and build the contracts you need the Rust toolchain pinned in `rust-toolchain.toml` and [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30.0.1:
 
 ```sh
 cargo test
@@ -115,9 +115,7 @@ In our example, moving 5,000 over 24 equal payments from 40% to 25% nominal save
 
 **The lender that wins the borrower pays one fee, only when the loan moves.** Half goes to Mudi. The other half goes to the lender that loses the borrower, for having found and assessed that person first. The borrower pays Mudi nothing. The contract collects and splits the fee [in the same transaction](docs/evidence.md#the-fee).
 
-That gives a lender one more reason to open a loan that someone else can take: if the borrower leaves, it gets its full balance and a share of the fee.
-
-The idea has precedent. In Brazil's traditional portability process, the original lender may require the new one to [reimburse its origination costs](https://www2.nuclea.com.br/SAP/INFO-NUCLEA%20CTC-013-2023%20-%20Atualiza%C3%A7%C3%A3o%20do%20RCO%20da%20Portabilidade%20de%20Cr%C3%A9dito.pdf), and the new one [cannot pass that cost on to the borrower](https://www.normasbrasil.com.br/norma/resolucao-5057-2022_439765.html) (both in Portuguese). Fintechs there argue that it [makes switching expensive](https://finsidersbrasil.com.br/reportagem-exclusiva-fintechs/portabilidade-de-credito-no-open-finance-tira-entraves-para-fomentar-concorrencia/), so the rate is fixed when the contract is deployed, cannot be above 5%, and both lenders know it when the loan opens.
+The idea has precedent. In Brazil's traditional portability process, the original lender may require the new one to [reimburse its origination costs](https://www2.nuclea.com.br/SAP/INFO-NUCLEA%20CTC-013-2023%20-%20Atualiza%C3%A7%C3%A3o%20do%20RCO%20da%20Portabilidade%20de%20Cr%C3%A9dito.pdf), and the new one [cannot pass that cost on to the borrower](https://www.normasbrasil.com.br/norma/resolucao-5057-2022_439765.html) (both in Portuguese). Fintechs there argue that it [makes switching expensive](https://finsidersbrasil.com.br/reportagem-exclusiva-fintechs/portabilidade-de-credito-no-open-finance-tira-entraves-para-fomentar-concorrencia/), so the rate is fixed when the contract is deployed, cannot be above 5%, and any lender can check it before it signs.
 
 The demo charges 2%. For a balance of 4,005 moving from 40% to 25%, with interest over 24 equal payments calculated like the example above:
 
@@ -128,7 +126,7 @@ The demo charges 2%. For a balance of 4,005 moving from 40% to 25%, with interes
 | Mudi | Receives 40 |
 | Borrower | Pays no fee and saves 751 in interest |
 
-If the new lender passed the whole fee on through a higher rate, the borrower would still save about 649. The 2% is our assumption. For comparison, the Brazilian reimbursement for a personal loan of R$ 5,000 was R$ 94, or 1.9%, in the July 2023 table linked above. There, all of it goes to the original lender. We have not tested it with a lender, or checked with a lawyer what charging it would require in each country.
+If the new lender passed the whole fee on through a higher rate, the borrower would still save about 649. The 2% is our assumption. For comparison, the Brazilian reimbursement for a personal loan of R$ 5,000 was R$ 94, or 1.9%, in the July 2023 table linked above. There, all of it goes to the original lender. We have not tested the 2% with a lender, or checked with a lawyer what charging it would require in each country.
 
 ## How is this different?
 
@@ -142,7 +140,7 @@ If the new lender passed the whole fee on through a higher rate, the borrower wo
 |---|---|---|
 | Borrower | Spend the borrower's funds, including through `repay`. Together with a willing lender, open a loan or refinance on bad terms, up to 50% a year | Reduce or erase what is owed without paying it |
 | Lender, classic account | Spend the lender's funds, including on new loans, and take the payments it receives or can claim | Change the balance, the rate or the date of a loan |
-| Lender, limited key of a smart account | Send up to the daily limit to anyone, lend within it, and claim payments held for that lender, to any address and without a limit | Pay out more than the daily limit from the account itself, or change the account's rules or code |
+| Lender, limited key of a smart account | Send up to the daily limit to anyone, lend or publish offers within it, cancel that lender's offers, and claim payments held for its account, to any address and without a limit | Pay out more than the daily limit from the account itself, or change the account's rules or code |
 | Mudi's fee account | Take the fees it has received or can claim | Change a loan or the fee, or touch money held for a lender |
 | Deployer | Nothing in Mudi. It has no special power | Pause, change or empty the contract |
 
@@ -150,7 +148,7 @@ A copy of `offers` has no key of its own. It obeys the lender's account, and it 
 
 The demo creates its keys in the browser and keeps them in memory only.
 
-The contract's tests cover missing signatures, accounts that refuse payments, unauthorized borrowers, insufficient funds, repeated refinances, how the fee splits and overflow. The tests for open offers run against the exact code of Mudi on testnet. CI runs them all on every push, and the deployed code is [the file CI built](docs/evidence.md).
+Mudi's tests cover missing signatures, accounts that refuse payments, unauthorized borrowers, insufficient funds, repeated refinances, how the fee splits and overflow. The tests for open offers run against the exact code of Mudi on testnet. CI runs them all on every push, and the deployed code is [the file CI built](docs/evidence.md).
 
 ## Limitations
 
