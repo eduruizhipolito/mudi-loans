@@ -41,8 +41,14 @@ export async function createSmartAccount(): Promise<Lender> {
  * in about 24 hours. The limit counts every transfer the account makes, not only
  * loans. It does not cover `claim`, where Mudi pays from what it holds. The
  * owner's key, which could change the rules, is not kept.
+ *
+ * `createContract` can add one more contract for that key to call, such as the
+ * one that holds the lender's offers.
  */
-export async function createLimitedAccount(dailyLimit: bigint): Promise<Lender> {
+export async function createLimitedAccount(
+  dailyLimit: bigint,
+  createContract?: (account: string, payer: Keypair) => Promise<string>,
+): Promise<Lender & { contractId: string | undefined }> {
   const { owner, client } = await deployAccount();
   const address = client.options.contractId;
   const lendingKey = Keypair.random();
@@ -65,7 +71,10 @@ export async function createLimitedAccount(dailyLimit: bigint): Promise<Lender> 
     spending_limit: nativeToScVal(dailyLimit, { type: "i128" }),
   });
   const tokenRule = await allow(deployment.token, "daily limit", new Map([[spendingLimitPolicy, limit]]));
-  return signedBy(lendingKey, address, { [deployment.contractId]: mudiRule, [deployment.token]: tokenRule });
+  const rules = { [deployment.contractId]: mudiRule, [deployment.token]: tokenRule };
+  const contractId = await createContract?.(address, owner);
+  if (contractId) rules[contractId] = await allow(contractId, "use its contract", new Map());
+  return { ...signedBy(lendingKey, address, rules), contractId };
 }
 
 /** The owner pays for the setup. Test funds arrive while it is confirmed. */

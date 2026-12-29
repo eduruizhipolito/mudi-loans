@@ -12,7 +12,9 @@
     "build": "vite build web",
     "test": "node --experimental-strip-types --disable-warning=ExperimentalWarning --test client/*.test.ts web/src/*.test.ts",
     "deploy": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/deploy.ts",
+    "deploy:offers": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/deploy-offers.ts",
     "e2e": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/e2e.ts",
+    "e2e:offers": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/e2e-offers.ts",
     "typecheck": "tsc"
   },
   "dependencies": {

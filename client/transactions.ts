@@ -25,7 +25,7 @@ export interface Sent<T> {
   hash: string;
 }
 
-/** Names of the contract's own errors, in the order of their codes. */
+/** Names of Mudi's own errors, in the order of their codes. */
 const ERROR_NAMES = [
   "InvalidPeriod",
   "InvalidAmount",
@@ -43,11 +43,25 @@ const ERROR_NAMES = [
   "InvalidRecipient",
 ] as const;
 
-export type ContractErrorName = (typeof ERROR_NAMES)[number];
+/** The same for the contract that holds a lender's offers. */
+const OFFER_ERROR_NAMES = [
+  "LoanNotActive",
+  "PayoffExceedsMax",
+  "InvalidExpiry",
+  "AlreadyOffered",
+  "NoOffer",
+  "OfferExpired",
+  "NothingToWithdraw",
+  "Overflow",
+] as const;
+
+export type ContractErrorName =
+  | (typeof ERROR_NAMES)[number]
+  | (typeof OFFER_ERROR_NAMES)[number];
 
 /** The call was refused during simulation, so no transaction exists. */
 export class RejectedInSimulation extends Error {
-  /** Missing when the refusal is not one of Mudi's own errors. */
+  /** Missing when the refusal is not one of our contracts' own errors. */
   readonly reason: ContractErrorName | undefined;
 
   constructor(detail: string, reason?: ContractErrorName) {
@@ -189,7 +203,7 @@ export function requireSimulated<T>(call: Call<T>): asserts call is Call<T> & {
  */
 function rejection(
   { error, events }: rpc.Api.SimulateTransactionErrorResponse,
-  mudiId: string,
+  calledId: string,
 ): RejectedInSimulation {
   const first = events
     .map(({ event }) => ({ id: event.contractId, topics: event.body.v0.topics }))
@@ -202,6 +216,10 @@ function rejection(
   }
   const code = /Error\(Contract, #(\d+)\)/.exec(error)?.[1];
   if (!code) return new RejectedInSimulation(error);
-  if (source && source !== mudiId) return new TransferRefused();
-  return new RejectedInSimulation(error, ERROR_NAMES[Number(code) - 1]);
+  const raisedBy = source || calledId;
+  if (raisedBy === deployment.contractId) {
+    return new RejectedInSimulation(error, ERROR_NAMES[Number(code) - 1]);
+  }
+  if (raisedBy !== calledId) return new TransferRefused();
+  return new RejectedInSimulation(error, OFFER_ERROR_NAMES[Number(code) - 1]);
 }

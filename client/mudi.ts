@@ -220,7 +220,7 @@ export class Mudi implements Progress {
  * starts or stops accepting payments in between. Nothing moved, so sign it
  * again with the same terms.
  */
-async function signAgainIfUndone<T>(attempt: () => Promise<T>): Promise<T> {
+export async function signAgainIfUndone<T>(attempt: () => Promise<T>): Promise<T> {
   for (let tries = 1; ; tries++) {
     try {
       return await attempt();
