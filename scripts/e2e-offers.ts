@@ -57,12 +57,12 @@ async function rejected(what: string, reason: ContractErrorName, call: Promise<u
 }
 
 console.log(`Open offers on testnet, for Mudi\n${contractUrl(contractId)}\n`);
-const [mudi, ana, lenderA, lenderB, lenderC, courier] = await Promise.all([
+const courier = await createFundedAccount();
+const [mudi, ana, lenderA, lenderB, lenderC] = await Promise.all([
   Mudi.connect(contractId),
   createFundedAccount(),
   createSmartAccount(),
-  createLimitedAccount(DAILY_LIMIT, deployOffers),
-  createFundedAccount(),
+  createLimitedAccount(DAILY_LIMIT, (account) => deployOffers(account, courier)),
   createFundedAccount(),
 ]);
 assert(lenderB.contractId);

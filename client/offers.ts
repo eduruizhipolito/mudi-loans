@@ -7,7 +7,7 @@ import deployment from "../deployments/testnet.json" with { type: "json" };
 import type { Lender } from "./lender.ts";
 import { type Terms, signAgainIfUndone } from "./mudi.ts";
 import { NETWORK_PASSPHRASE, RPC_URL, server } from "./network.ts";
-import { type Call, type Sent, requireSimulated, sendCall, sentBy } from "./transactions.ts";
+import { type Call, type Progress, type Sent, requireSimulated, sendCall, sentBy } from "./transactions.ts";
 
 export interface OfferTerms extends Terms {
   /** The highest balance the lender takes over. */
@@ -86,6 +86,8 @@ export async function findOffers(loanId: bigint, sinceLedger: number): Promise<O
 export class Offers {
   readonly contractId: string;
   readonly #client: ContractMethods;
+  /** Hears about each stage while the borrower accepts. */
+  progress: Progress | undefined;
 
   private constructor(contractId: string, client: ContractMethods) {
     this.contractId = contractId;
@@ -131,7 +133,7 @@ export class Offers {
       due_at: terms.dueAt,
       expires_at: terms.expiresAt,
     };
-    return send(await this.#client.publish(args, sentBy(payer)), payer, [lender]);
+    return send(await this.#client.publish(args, sentBy(payer)), payer, lender);
   }
 
   /**
@@ -141,6 +143,7 @@ export class Offers {
   async accept(borrower: Keypair, loanId: bigint, offer: OfferTerms, maxPayoff: bigint) {
     const args = { borrower: borrower.publicKey(), loan_id: loanId, max_payoff: maxPayoff };
     return signAgainIfUndone(async () => {
+      this.progress?.onStage("preparing");
       const call = await this.#client.accept(args, sentBy(borrower));
       requireOnlyRefinance(call, this.contractId, [
         this.contractId,
@@ -150,23 +153,30 @@ export class Offers {
         offer.dueAt,
         maxPayoff,
       ]);
-      return send(call, borrower, []);
+      return send(call, borrower, undefined, this.progress);
     });
   }
 
   /** Withdraws the offer, expired or not. The lender gets its money back. */
   async cancel(lender: Lender, payer: Keypair, loanId: bigint) {
-    return send(await this.#client.cancel({ loan_id: loanId }, sentBy(payer)), payer, [lender]);
+    return send(await this.#client.cancel({ loan_id: loanId }, sentBy(payer)), payer, lender);
   }
 
   /** Sends the lender everything that is not set aside for an open offer. */
   async withdraw(lender: Lender, payer: Keypair) {
-    return send(await this.#client.withdraw(sentBy(payer)), payer, [lender]);
+    return send(await this.#client.withdraw(sentBy(payer)), payer, lender);
   }
 }
 
-async function send<T>(call: Checked<T>, sender: Keypair, lenders: Lender[]): Promise<Sent<T>> {
-  const { result, hash } = await sendCall(call, sender, lenders);
+/** A lender that sends the transaction itself has already signed for its part. */
+async function send<T>(
+  call: Checked<T>,
+  sender: Keypair,
+  lender?: Lender,
+  progress?: Progress,
+): Promise<Sent<T>> {
+  const signers = lender && lender.address !== sender.publicKey() ? [lender] : [];
+  const { result, hash } = await sendCall(call, sender, signers, progress);
   return { result: result.unwrap(), hash };
 }
 

@@ -47,11 +47,13 @@ export async function createSmartAccount(): Promise<Lender> {
  */
 export async function createLimitedAccount(
   dailyLimit: bigint,
-  createContract?: (account: string, payer: Keypair) => Promise<string>,
+  createContract?: (account: string) => Promise<string>,
 ): Promise<Lender & { contractId: string | undefined }> {
   const { owner, client } = await deployAccount();
   const address = client.options.contractId;
   const lendingKey = Keypair.random();
+  const creating = createContract?.(address);
+  creating?.catch(() => {});
   const allow = async (called: string, name: string, policies: Map<string, xdr.ScVal>) => {
     const call = await client.add_context_rule(
       {
@@ -72,7 +74,7 @@ export async function createLimitedAccount(
   });
   const tokenRule = await allow(deployment.token, "daily limit", new Map([[spendingLimitPolicy, limit]]));
   const rules = { [deployment.contractId]: mudiRule, [deployment.token]: tokenRule };
-  const contractId = await createContract?.(address, owner);
+  const contractId = await creating;
   if (contractId) rules[contractId] = await allow(contractId, "use its contract", new Map());
   return { ...signedBy(lendingKey, address, rules), contractId };
 }
