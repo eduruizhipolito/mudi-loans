@@ -15,17 +15,16 @@ import {
 } from "../../client/transactions.ts";
 import { UNIT, createFundedAccount, pause, server, transactionUrl } from "../../client/network.ts";
 import deployment from "../../deployments/testnet.json";
-import { units } from "./format.ts";
+import { amount } from "./format.ts";
 
 export const PRINCIPAL = 5_000n * UNIT;
 export const RATE_A = 4_000;
+/** What Lender B starts from. The person playing can change it. */
 export const RATE_B = 2_500;
-export const RATE_C = 3_000;
+const RATE_C = 3_000;
 /** The highest balance that Lender B and Lender C offer to take over. */
 export const MAX_OFFER = 5_500n * UNIT;
 export const OFFER_DAYS = 3;
-export const MIN_PAYMENT = 1;
-export const MAX_PAYMENT = 2_900;
 /** What Lender B's account lets its lending key pay in a day. */
 export const LIMIT_B = 6_000n * UNIT;
 /**
@@ -38,47 +37,72 @@ const SECONDS_PER_DAY = 86_400;
 /** Basis points times periods in a year, as in the contract. */
 const INTEREST_DENOMINATOR = 10_000n * 365n;
 
-export type Step = "start" | "open" | "pay" | "offer" | "review" | "closed";
-export type Person = "ana" | "lenderA" | "lenderB";
+export type View = "ana" | "lenderB";
+export type LenderName = "Lender A" | "Lender B" | "Lender C";
 
-export interface Receipt {
-  title: string;
-  detail: string;
-  url: string;
-}
-
-export interface Notice {
-  tone: "problem" | "attention";
-  title: string;
-  detail: string;
-  url?: string;
-}
-
-export interface LoanView {
+export interface Loan {
   id: bigint;
+  lender: LenderName;
   rateBps: number;
   outstanding: bigint;
   payoff: bigint;
 }
 
-/** What Lender B sets aside: the balance it offers to pay and the fee on it. */
+export interface PastLoan {
+  id: bigint;
+  lender: LenderName;
+  /** The contract refused a payment to it. */
+  refused: boolean;
+}
+
+/** An offer found on the network, and which of the lenders made it. */
+export interface NamedOffer extends Offer {
+  from: LenderName;
+}
+
+export interface Switched {
+  from: LenderName;
+  to: LenderName;
+  payoff: bigint;
+  fee: Fee;
+  rateBps: number;
+  url: string;
+}
+
+export interface Activity {
+  title: string;
+  detail: string;
+  url: string;
+  at: Date;
+}
+
+export interface Notice {
+  title: string;
+  detail: string;
+  url?: string;
+}
+
+/** What a lender sets aside: the balance it offers to pay and the fee on it. */
 export const SET_ASIDE = MAX_OFFER + (MAX_OFFER * BigInt(deployment.feeBps)) / 10_000n;
 
-/** The fee Lender B pays if Ana switches now. */
+/** What Ana has to leave unpaid here, so there is a loan to move. */
+export const MIN_LEFT = 1_000n * UNIT;
+
+/** The fee a new lender pays if Ana switches now. */
 export const switchFee = (payoff: bigint) => feeOn(payoff, deployment.feeBps);
 
 /** The most Ana accepts: the balance she reviewed plus one period of interest. */
-export function payoffLimit({ rateBps, outstanding, payoff }: LoanView): bigint {
+export function payoffLimit({ rateBps, outstanding, payoff }: Loan): bigint {
   const onePeriod = outstanding * BigInt(rateBps);
   return payoff + (onePeriod + INTEREST_DENOMINATOR - 1n) / INTEREST_DENOMINATOR;
 }
 
-export type Busy = Stage | "funding" | "offering" | "checking";
+export type Busy = Stage | "funding" | "publishing" | "withdrawing" | "cancelling" | "checking";
 
 /** A lender that competes for Ana's loan, and the contract with its offers. */
 interface Competitor {
   lender: Lender;
-  /** Pays for the transactions that publish its offer. */
+  /** Pays for the transactions of its offers. */
   payer: Keypair;
   offers: Offers;
 }
@@ -86,51 +110,64 @@ interface Competitor {
 /**
  * Everything the page shows, and the only place that changes it.
  *
- * Each step moves on with what the confirmed transaction returned. `refresh`
+ * Each action moves on with what the confirmed transaction returned. `refresh`
  * reads the contract again later, so a failed read cannot hide a payment.
  */
 export class Story {
-  step: Step = "start";
+  started = false;
+  view: View = "ana";
   busy: Busy | undefined;
   notice: Notice | undefined;
   /** The transaction on its way, once the network accepts it. */
   sentUrl: string | undefined;
-  /** What Ana is paying Lender A in the current payment. */
-  payment = 0n;
-  /** The balance Lender B paid off. */
-  paidOff = 0n;
-  /** The fee it paid on top. */
-  fee: Fee = { toLender: 0n, toMudi: 0n };
-  /** The contract refused a payment to the closed loan. */
-  oldLoanRefused = false;
-  /** The offers found for Ana's loan, best rate first. */
-  offers: Offer[] = [];
-  /** How Lender B's account answered when asked for more than its limit. */
-  extraLoan: "refused" | "opened" | undefined;
-  current: LoanView | undefined;
-  previous: LoanView | undefined;
-  readonly receipts: Receipt[] = [];
+  loan: Loan | undefined;
+  readonly pastLoans: PastLoan[] = [];
+  /** The offers for the current loan, best rate first. */
+  offers: NamedOffer[] = [];
+  /** The offer that Ana is about to accept. */
+  reviewing: NamedOffer | undefined;
+  /** What the last switch did, until Ana closes it. */
+  switched: Switched | undefined;
+  /** Lender B's offer, while its money is set aside. */
+  offerFromB: { loanId: bigint; rateBps: number; expiresAt: bigint } | undefined;
+  /** What Lender B's account has paid out today, against its limit. */
+  spentByB = 0n;
+  /** What Lender B can withdraw from its contract. */
+  availableToB = 0n;
+  /** Lender B's account refused to go over its limit. */
+  limitRefused = false;
+  /** The accounts and contracts on the network, by the name the page gives them. */
+  readonly addresses = new Map<string, string>();
+  /** Newest first. */
+  readonly activity: Activity[] = [];
   readonly #onChange: () => void;
   #mudi: Mudi | undefined;
   #accounts: { ana: Keypair; lenderA: Lender } | undefined;
-  /** Both get ready and publish while Ana deals with Lender A. */
+  /** Both get ready while Ana deals with Lender A. */
   readonly #lenderB = once(setUpB);
   readonly #lenderC = once(setUpC);
-  readonly #published = once(() => this.#publishOffers());
-  #addressB: string | undefined;
+  readonly #offerFromC = once(() => this.#publishFromC());
+  readonly #names = new Map<string, LenderName>();
   #sinceLedger = 0;
 
   constructor(onChange: () => void) {
     this.#onChange = onChange;
   }
 
-  address(person: Person): string | undefined {
-    if (person === "ana") return this.#accounts?.ana.publicKey();
-    return person === "lenderA" ? this.#accounts?.lenderA.address : this.#addressB;
-  }
+  show = (view: View) => {
+    this.view = view;
+    this.#set({ notice: undefined });
+    void this.refresh();
+  };
 
-  review = () => this.#goTo("review");
-  backToOffer = () => this.#goTo("offer");
+  dismiss = () => this.#set({ notice: undefined });
+
+  review = (offer: NamedOffer | undefined) => {
+    if (this.busy) return;
+    this.reviewing = offer;
+    this.switched = undefined;
+    this.#set({ notice: undefined });
+  };
 
   begin = () =>
     this.#run("funding", async () => {
@@ -145,9 +182,11 @@ export class Story {
       this.#mudi = mudi;
       this.#accounts = { ana, lenderA };
       this.#sinceLedger = ledger.sequence;
+      this.addresses.set("Ana", ana.publicKey());
+      this.addresses.set("Lender A", lenderA.address);
       this.#lenderB().catch(() => {});
       this.#lenderC().catch(() => {});
-      this.step = "open";
+      this.started = true;
     });
 
   openLoan = () =>
@@ -157,170 +196,213 @@ export class Story {
         rateBps: RATE_A,
         dueAt: dueDate(),
       });
-      this.current = { id: result, rateBps: RATE_A, outstanding: PRINCIPAL, payoff: PRINCIPAL };
-      this.#receipt("Loan opened", `Lender A sent ${units(PRINCIPAL)} to Ana`, hash);
-      this.#published().catch(() => {});
-      this.step = "pay";
+      this.loan = {
+        id: result,
+        lender: "Lender A",
+        rateBps: RATE_A,
+        outstanding: PRINCIPAL,
+        payoff: PRINCIPAL,
+      };
+      this.#record("Loan received", `Lender A sent ${amount(PRINCIPAL)} to Ana`, hash);
+      this.#offerFromC().catch(() => {});
     });
 
-  pay = async (amount: bigint) => {
-    await this.#run("preparing", async () => {
-      const { mudi, ana, current } = this.#ready();
-      this.payment = amount;
-      const { result: left, hash } = await mudi.repay(ana, current.id, amount);
-      this.current = { ...current, outstanding: left, payoff: left };
-      this.#receipt("Payment made", `Ana sent ${units(amount)} to Lender A for loan ${current.id}`, hash);
-      this.step = "offer";
-    });
-    if (this.step === "offer") await this.lookForOffers();
-  };
-
-  lookForOffers = () =>
-    this.#run("offering", async () => {
-      this.offers = await this.#published();
+  pay = (value: bigint) =>
+    this.#run("preparing", async () => {
+      const { mudi, ana, loan } = this.#ready();
+      const { result: left, hash } = await mudi.repay(ana, loan.id, value);
+      this.#record("Payment", `Ana paid ${amount(value)} of loan ${loan.id} to ${loan.lender}`, hash);
+      this.loan = { ...loan, outstanding: left, payoff: left };
+      await this.#readAvailable();
     });
 
   acceptOffer = () =>
     this.#run("preparing", async () => {
-      const { mudi, ana, current } = this.#ready();
-      const { offers } = await this.#lenderB();
-      const offer = this.offers.find(({ contractId }) => contractId === offers.contractId);
-      if (!offer) throw new Error("Lender B has no offer for this loan");
+      const { mudi, ana, loan } = this.#ready();
+      const offer = this.reviewing;
+      if (!offer) return;
+      const { offers } = await (offer.from === "Lender B" ? this.#lenderB() : this.#lenderC());
       offers.progress = mudi;
-      const reviewed = current.payoff;
-      const limit = payoffLimit(current);
-      const sent = await offers
-        .accept(ana, current.id, offer, limit)
+      const { result, hash } = await offers
+        .accept(ana, loan.id, offer, payoffLimit(loan))
         .catch(async (error: unknown) => {
           // The balance went past what Ana accepted, so she has to see the new one.
           if (error instanceof RejectedInSimulation && error.reason === "PayoffExceedsMax") {
-            throw new BalanceChanged(reviewed, await mudi.payoff(current.id));
+            throw new BalanceChanged(loan.payoff, await mudi.payoff(loan.id));
           }
           throw error;
         });
       // Interest may have been added between the last read and the switch.
-      const payoff = await mudi.loan(sent.result).then(
+      const payoff = await mudi.loan(result).then(
         ({ principal }) => principal,
-        () => reviewed,
+        () => loan.payoff,
       );
-      this.previous = current;
-      this.current = { id: sent.result, rateBps: RATE_B, outstanding: payoff, payoff };
-      this.paidOff = payoff;
-      this.fee = switchFee(payoff);
-      this.#receipt(
+      const fee = switchFee(payoff);
+      const { from: to, rateBps } = offer;
+      this.#close(loan, { id: result, lender: to, rateBps, outstanding: payoff, payoff });
+      if (to === "Lender B") this.offerFromB = undefined;
+      this.switched = { from: loan.lender, to, payoff, fee, rateBps, url: transactionUrl(hash) };
+      this.#record(
         "Lender changed",
-        `Lender B’s offer sent ${units(payoff + this.fee.toLender)} to Lender A for loan ${current.id}, and ${units(this.fee.toMudi)} to Mudi`,
-        sent.hash,
+        `${to} paid ${amount(payoff + fee.toLender)} to ${loan.lender} for loan ${loan.id}, and ${amount(fee.toMudi)} to Mudi`,
+        hash,
       );
-      this.step = "closed";
+      await this.#readAvailable();
     });
 
-  tryOldLoan = () =>
+  /** Pays 1 unit of a closed loan, which the contract should refuse. */
+  tryPastLoan = (past: PastLoan) =>
     this.#run("checking", async () => {
       const { mudi, ana } = this.#ready();
-      const old = this.previous;
-      if (!old) return;
       try {
-        await mudi.repay(ana, old.id, UNIT);
+        await mudi.repay(ana, past.id, UNIT);
       } catch (error) {
         if (!(error instanceof RejectedInSimulation)) throw error;
         if (error.reason !== "LoanNotActive") throw error;
-        this.oldLoanRefused = true;
+        past.refused = true;
       }
     });
 
-  askForMore = () =>
+  publishFromB = (rateBps: number) =>
+    this.#run("publishing", async () => {
+      const { loan } = this.#ready();
+      const competitor = await this.#lenderB();
+      const expiresAt = await this.#publish("Lender B", competitor, loan.id, rateBps);
+      this.offerFromB = { loanId: loan.id, rateBps, expiresAt };
+      this.spentByB += SET_ASIDE;
+      await this.#findOffer(competitor, loan.id);
+    });
+
+  cancelFromB = () =>
+    this.#run("cancelling", async () => {
+      const offer = this.offerFromB;
+      if (!offer) return;
+      const { lender, payer, offers } = await this.#lenderB();
+      const { result, hash } = await offers.cancel(lender, payer, offer.loanId);
+      this.offerFromB = undefined;
+      this.offers = this.offers.filter(({ from }) => from !== "Lender B");
+      this.#record("Offer cancelled", `Lender B got its ${amount(result)} back`, hash);
+    });
+
+  withdrawFromB = () =>
+    this.#run("withdrawing", async () => {
+      const { lender, payer, offers } = await this.#lenderB();
+      const { result, hash } = await offers.withdraw(lender, payer);
+      this.availableToB = 0n;
+      this.#record("Withdrawal", `Lender B withdrew ${amount(result)} from its contract`, hash);
+    });
+
+  lendMoreFromB = () =>
     this.#run("checking", async () => {
       const { mudi, ana } = this.#ready();
+      const { lender } = await this.#lenderB();
       const terms = { rateBps: RATE_B, dueAt: dueDate() };
       try {
-        const { hash } = await mudi.openLoan((await this.#lenderB()).lender, ana, EXTRA_LOAN, terms);
+        const { hash } = await mudi.openLoan(lender, ana, EXTRA_LOAN, terms);
         // A day after the offer, the limit is available again.
-        this.#receipt("Second loan opened", `Lender B sent ${units(EXTRA_LOAN)} to Ana`, hash);
-        this.extraLoan = "opened";
+        this.spentByB = EXTRA_LOAN;
+        this.#record("Second loan", `Lender B sent ${amount(EXTRA_LOAN)} to Ana`, hash);
       } catch (error) {
         if (!(error instanceof LimitExceeded)) throw error;
-        this.extraLoan = "refused";
+        this.limitRefused = true;
       }
     });
 
-  /** Ends with what anyone can find on the network for this loan. */
-  async #publishOffers(): Promise<Offer[]> {
-    const { id } = this.#ready().current;
-    // Ana can still move her loan if only one of them is ready.
-    const publishing = [
-      this.#publish("Lender B", this.#lenderB(), id, RATE_B),
-      this.#publish("Lender C", this.#lenderC(), id, RATE_C),
-    ];
-    const [fromB, fromC] = await Promise.allSettled(publishing);
-    if (fromB?.status !== "fulfilled") throw fromB?.reason;
-    this.#addressB = (await this.#lenderB()).lender.address;
-    const expected = [fromB, fromC].flatMap((made) =>
-      made?.status === "fulfilled" ? [made.value] : [],
-    );
+  /** Reads the balance again. Keeps the last one if the network is busy. */
+  refresh = async () => {
+    const shown = this.loan;
+    if (!shown || this.busy) return;
+    if (this.pastLoans.length === 0) this.#offerFromC().catch(() => {});
+    const latest = await this.#look(shown).catch(() => undefined);
+    if (latest && !this.busy && this.loan === shown) this.#set({ loan: latest });
+  };
+
+  async #look(shown: Loan): Promise<Loan> {
+    const { mudi } = this.#ready();
+    const [loan, payoff] = await Promise.all([mudi.loan(shown.id), mudi.payoff(shown.id)]);
+    return { ...shown, outstanding: loan.outstanding, payoff };
+  }
+
+  /** A failed read leaves the last amount. The money is there either way. */
+  async #readAvailable() {
+    if (this.spentByB === 0n) return;
+    const { offers } = await this.#lenderB();
+    this.availableToB = await offers.available().catch(() => this.availableToB);
+  }
+
+  async #publishFromC() {
+    const { loan } = this.#ready();
+    const competitor = await this.#lenderC();
+    if (!(await competitor.offers.offer(loan.id))) {
+      await this.#publish("Lender C", competitor, loan.id, RATE_C);
+    }
+    await this.#findOffer(competitor, loan.id);
+  }
+
+  async #publish(from: LenderName, competitor: Competitor, loanId: bigint, rateBps: number) {
+    const { lender, payer, offers } = competitor;
+    this.#names.set(offers.contractId, from);
+    this.addresses.set(from, lender.address);
+    this.addresses.set(`${from}’s offers`, offers.contractId);
+    const now = Math.floor(Date.now() / 1_000);
+    const expiresAt = BigInt(now + OFFER_DAYS * SECONDS_PER_DAY);
+    const { hash } = await offers.publish(lender, payer, loanId, {
+      maxPayoff: MAX_OFFER,
+      rateBps,
+      dueAt: BigInt(now + 30 * SECONDS_PER_DAY),
+      expiresAt,
+    });
+    this.#record("Offer published", `${from} set ${amount(SET_ASIDE)} aside for loan ${loanId}`, hash);
+    return expiresAt;
+  }
+
+  /**
+   * Looks on the network for every offer for this loan, as any borrower could.
+   * The page only lists the lenders it knows the name of.
+   */
+  async #findOffer({ offers }: Competitor, loanId: bigint) {
     for (let attempt = 1; ; attempt++) {
-      const found = await findOffers(id, this.#sinceLedger);
-      const ours = found.filter(({ contractId }) => expected.includes(contractId));
-      if (ours.length === expected.length) return ours;
-      if (attempt === 5) throw new Error("The network does not show the offers yet");
+      const found = await findOffers(loanId, this.#sinceLedger);
+      if (found.some(({ contractId }) => contractId === offers.contractId)) {
+        if (this.loan?.id !== loanId) return;
+        this.offers = found.flatMap((offer) => {
+          const from = this.#names.get(offer.contractId);
+          return from ? [{ ...offer, from }] : [];
+        });
+        this.#onChange();
+        return;
+      }
+      if (attempt === 5) throw new Error("The network does not show the offer yet");
       await pause(2_000);
     }
   }
 
-  /** Returns the contract that holds the offer. */
-  async #publish(name: string, ready: Promise<Competitor>, loanId: bigint, rateBps: number) {
-    const { lender, payer, offers } = await ready;
-    if (!(await offers.offer(loanId))) {
-      const now = Math.floor(Date.now() / 1_000);
-      const { hash } = await offers.publish(lender, payer, loanId, {
-        maxPayoff: MAX_OFFER,
-        rateBps,
-        dueAt: BigInt(now + 30 * SECONDS_PER_DAY),
-        expiresAt: BigInt(now + OFFER_DAYS * SECONDS_PER_DAY),
-      });
-      this.#receipt("Offer published", `${name} set ${units(SET_ASIDE)} aside for loan ${loanId}`, hash);
-    }
-    return offers.contractId;
-  }
-
-  /** Reads the balance again. Keeps the last one if the network is busy. */
-  refresh = async () => {
-    const shown = this.current;
-    if (!shown || this.busy) return;
-    const latest = await this.#look(shown.id).catch(() => undefined);
-    if (latest && !this.busy && this.current === shown) this.#set({ current: latest });
-  };
-
-  async #look(id: bigint): Promise<LoanView> {
-    const { mudi } = this.#ready();
-    const [loan, payoff] = await Promise.all([mudi.loan(id), mudi.payoff(id)]);
-    return { id, rateBps: loan.rateBps, outstanding: loan.outstanding, payoff };
+  #close({ id, lender }: Loan, next: Loan) {
+    this.pastLoans.unshift({ id, lender, refused: false });
+    this.loan = next;
+    this.offers = [];
+    this.reviewing = undefined;
   }
 
   #ready() {
     if (!this.#mudi || !this.#accounts) throw new Error("The test accounts are not ready");
-    const { current } = this;
+    const { loan } = this;
     return {
       mudi: this.#mudi,
       ...this.#accounts,
-      get current() {
-        if (!current) throw new Error("There is no open loan");
-        return current;
+      get loan() {
+        if (!loan) throw new Error("There is no open loan");
+        return loan;
       },
     };
   }
 
-  #receipt(title: string, detail: string, hash: string) {
-    this.receipts.push({ title, detail, url: transactionUrl(hash) });
+  #record(title: string, detail: string, hash: string) {
+    this.activity.unshift({ title, detail, url: transactionUrl(hash), at: new Date() });
+    this.#onChange();
   }
 
-  #goTo(step: Step) {
-    if (this.busy) return;
-    this.step = step;
-    this.#set({ notice: undefined });
-  }
-
-  #set(change: Partial<Pick<Story, "busy" | "current" | "notice" | "sentUrl">>) {
+  #set(change: Partial<Pick<Story, "busy" | "loan" | "notice" | "sentUrl">>) {
     Object.assign(this, change);
     this.#onChange();
   }
@@ -333,8 +415,8 @@ export class Story {
       await action();
     } catch (error) {
       this.notice = explain(error, first);
-      if (error instanceof BalanceChanged && this.current) {
-        this.current = { ...this.current, payoff: error.current };
+      if (error instanceof BalanceChanged && this.loan) {
+        this.loan = { ...this.loan, payoff: error.current };
       }
     }
     this.#set({ busy: undefined, sentUrl: undefined });
@@ -378,35 +460,24 @@ function dueDate(): bigint {
 function explain(error: unknown, during: Busy): Notice {
   if (during === "funding") {
     return {
-      tone: "problem",
       title: "The test accounts could not be created",
       detail: "No loan exists yet. Wait a minute and try again.",
     };
   }
-  if (during === "offering") {
+  if (error instanceof LimitExceeded) {
     return {
-      tone: "problem",
-      title: "The offers are not ready",
-      detail: "Ana’s loan did not change. Wait a moment and look again.",
+      title: "Lender B’s own account refused",
+      detail: `This goes over its limit of ${amount(LIMIT_B)} a day. No money moved.`,
     };
   }
   if (error instanceof BalanceChanged) {
     return {
-      tone: "attention",
       title: "The balance changed before the payment went through",
-      detail: `It went from ${units(error.signed)} to ${units(error.current)}. Nothing was paid. Check the new amount and accept again.`,
-    };
-  }
-  if (error instanceof LimitExceeded) {
-    return {
-      tone: "problem",
-      title: "Lender B's account refused this",
-      detail: `It is over its limit of ${units(LIMIT_B)} a day. No money moved. Reload the page to start over.`,
+      detail: `It went from ${amount(error.signed)} to ${amount(error.current)}. Nothing was paid. Check the new amount and sign again.`,
     };
   }
   if (error instanceof TransferRefused) {
     return {
-      tone: "problem",
       title: "The payment could not be made",
       detail:
         "Either the payer has too little, or the receiver's account cannot take that amount. No money moved.",
@@ -414,14 +485,12 @@ function explain(error: unknown, during: Busy): Notice {
   }
   if (error instanceof RejectedInSimulation) {
     return {
-      tone: "problem",
       title: "The contract refused this",
       detail: `It answered ${error.message}. No money moved.`,
     };
   }
   if (error instanceof FailedOnNetwork) {
     return {
-      tone: "problem",
       title: "The network undid this transaction",
       detail: "The loan did not change and no loan money moved. You can try again.",
       url: transactionUrl(error.hash),
@@ -429,7 +498,6 @@ function explain(error: unknown, during: Busy): Notice {
   }
   if (error instanceof Unconfirmed) {
     return {
-      tone: "attention",
       title: "We do not know yet if this went through",
       detail: "Open the transaction before trying again. If it succeeded, start over instead.",
       url: transactionUrl(error.hash),
@@ -437,13 +505,11 @@ function explain(error: unknown, during: Busy): Notice {
   }
   if (error instanceof NotAccepted) {
     return {
-      tone: "problem",
       title: "Stellar did not accept the transaction",
       detail: "Nothing changed and no money moved. You can try again.",
     };
   }
   return {
-    tone: "problem",
     title: "Stellar testnet stopped answering",
     detail: "Nothing was sent and no money moved. Wait a moment and try again.",
   };

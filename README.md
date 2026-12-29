@@ -10,7 +10,7 @@ Ana owes 5,000 at 40% a year and finds a lender at 25%. She may repay early, but
 
 ## Try it
 
-- **[Open the demo](https://eduruizhipolito.github.io/mudi-loans/)**. You play Ana and the lenders with throwaway testnet accounts. Two lenders leave offers for Ana's loan, and she accepts the best one alone. No wallet needed.
+- **[Open the demo](https://eduruizhipolito.github.io/mudi-loans/)**. Use it as Ana and as lender B, with throwaway testnet accounts. Two lenders leave offers for Ana's loan, and she accepts the best one alone. No wallet needed.
 - Contract: [`CC4JSJHX…PTFZ6RPC`](https://stellar.expert/explorer/testnet/contract/CC4JSJHX4FAKSGU4PU77N6NK2ELD7D2IZYEP4GKH5NS4DTMJPTFZ6RPC)
 - [A transaction for each step](docs/evidence.md), and the calls the contract refuses
 

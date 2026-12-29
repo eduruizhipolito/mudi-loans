@@ -23,3 +23,9 @@ export const shop = html`<svg aria-hidden="true" viewBox="0 0 220 190">
   <path d="M16 74h188l10 32H6z" fill="#ffffff" /><g fill="#ffcf33"><path d="M42 74h27l-3 32H34z" /><path d="M96 74h27l1 32H95z" /><path d="M150 74h27l8 32h-31z" /></g>
   <rect x="38" y="116" width="78" height="46" fill="#ffffff" /><path d="M38 162 84 116h32l-46 46z" fill="#eef3ff" /><rect x="130" y="116" width="40" height="64" fill="#0b2a86" /><circle cx="162" cy="150" r="3" fill="#ffcf33" /><rect x="4" y="180" width="212" height="10" fill="#b9ccff" />
 </svg>`;
+
+export const office = html`<svg aria-hidden="true" viewBox="0 0 220 190">
+  <rect x="52" y="8" width="116" height="172" fill="#5b4300" /><rect x="136" y="8" width="32" height="172" fill="#3f2e00" />
+  <g fill="#fff3c4"><rect x="66" y="24" width="24" height="24" /><rect x="102" y="24" width="24" height="24" /><rect x="66" y="60" width="24" height="24" /><rect x="102" y="60" width="24" height="24" /><rect x="66" y="96" width="24" height="24" /><rect x="102" y="96" width="24" height="24" /></g>
+  <rect x="78" y="134" width="36" height="46" fill="#fff3c4" /><rect x="14" y="180" width="192" height="10" fill="#5b4300" />
+</svg>`;
