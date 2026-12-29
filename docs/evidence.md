@@ -23,6 +23,24 @@ In that refinance lender B paid 80.109589 on top of the balance, which is 2% of 
 
 In the payment and the refinance above, the asset's event for the transfer to lender A has `to_muxed_id: 1`, the number of the loan. Lender A is a smart account, so its address is a contract. Classic accounts get the number too: [eb70785d](https://stellar.expert/explorer/testnet/tx/eb70785daa560f507da988702ccdbb2b8c560fee3fd202ce9dc6f075706e71da) is a payment to lender C with the number 3. `npm run e2e` reads the three from the network.
 
+## Open offers
+
+One run of `npm run e2e:offers` on December 28, 2026. Two lenders leave offers for the same loan and Ana accepts the best one. Lender B's offers are in [`CCS6BE3H…NDLQPWWF`](https://stellar.expert/explorer/testnet/contract/CCS6BE3HME4SMYKGOSZKYFCQRJ6HBFAHMOQHSPAU3JTOMEMWNDLQPWWF) and lender C's in [`CDZFWFK5…HNL2T4RG`](https://stellar.expert/explorer/testnet/contract/CDZFWFK5QQDSEHSMGIC5JT3CYVADOLLP6FYZTT24G2SGAPQYHNL2T4RG).
+
+The code of both has the SHA-256 hash `f58ddca298527eab5050c1dcaf524541d4614d07544674198289dd3f2d9c0f6b`. It is the file that [this CI run](https://github.com/eduruizhipolito/mudi-loans/actions/runs/52449744306) built from the source.
+
+| Step | Result | Transaction |
+|---|---|---|
+| Lender A lends Ana 4,000 at 40% | Loan 26 opens | [f35dc1cc](https://stellar.expert/explorer/testnet/tx/f35dc1cca3d5b181d68dc540969bc3b240eab95231e47dc500d08c8561427f27) |
+| Lender C offers 30% for three days | Its contract sets 4,590 aside, enough for a balance of 4,500 and the fee | [245ddb2f](https://stellar.expert/explorer/testnet/tx/245ddb2f3bd188a796449ab4b01051028c9584d7cbb54d34de39169234eaab8c) |
+| Lender B offers 25% for three days | The same, from a smart account with a daily limit | [941526a4](https://stellar.expert/explorer/testnet/tx/941526a4939bca37acbc0b7c70e12135765c509e163555978700c710a7d664b3) |
+| Ana accepts lender B's offer | Lender A receives its 4,000 plus 40, Mudi receives 40, loan 26 closes and loan 28 opens at 25% | [44c5e545](https://stellar.expert/explorer/testnet/tx/44c5e54537f3227637d4f534e74e088b9cf1ceaead65b9f9454ff051aa6bc86a) |
+| Ana pays 1,000 of the new loan | Lender B's contract receives it | [c044f4b1](https://stellar.expert/explorer/testnet/tx/c044f4b161d215608a9286813a8bf6223a3651eccb91b11d2049f163668f13b4) |
+| Lender B withdraws | It receives 1,510: that payment and what its offer did not use | [21ac2c1e](https://stellar.expert/explorer/testnet/tx/21ac2c1e34db197a9608a082bcef3f47374e572664b6bc97bf766201d4a98b27) |
+| Lender C cancels | It gets its 4,590 back | [fc7ce64c](https://stellar.expert/explorer/testnet/tx/fc7ce64c54c6af969928a67a1baf8c7aaf5dd33e6127115824cfa12eecaa4948) |
+
+Ana's is the only signature when she accepts. The script reads the transaction from the network to check it. It also checks that these are refused in simulation: withdrawing the money of an open offer (`NothingToWithdraw`), accepting the same offer twice (`NoOffer`) and accepting an offer for a closed loan (`LoanNotActive`).
+
 ## Rejected calls
 
 These stop in simulation, before a transaction exists, so there is no link to show. `npm run e2e` checks each one.
