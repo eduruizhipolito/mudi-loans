@@ -4,7 +4,7 @@ One run of `npm run e2e` on December 28, 2026, with accounts created for that ru
 
 Contract: [`CC4JSJHX4FAKSGU4PU77N6NK2ELD7D2IZYEP4GKH5NS4DTMJPTFZ6RPC`](https://stellar.expert/explorer/testnet/contract/CC4JSJHX4FAKSGU4PU77N6NK2ELD7D2IZYEP4GKH5NS4DTMJPTFZ6RPC)
 
-The deployed code has the SHA-256 hash `c7d41a7b1c355e6e74ccdec22aaf605a41ae7f458d574033ce3725ca120a8752`. It is the file that [this CI run](https://github.com/eduruizhipolito/mudi-loans/actions/runs/52407954733) built from the source.
+The deployed code has the SHA-256 hash `c7d41a7b1c355e6e74ccdec22aaf605a41ae7f458d574033ce3725ca120a8752`. It is the `mudi.wasm` that [CI builds from the source](https://github.com/eduruizhipolito/mudi-loans/actions/runs/52457048678). GitHub shows the hash of the zip there, not of the file inside.
 
 | Step | Result | Transaction |
 |---|---|---|
@@ -27,7 +27,7 @@ In the payment and the refinance above, the asset's event for the transfer to le
 
 One run of `npm run e2e:offers` on December 28, 2026. Two lenders leave offers for the same loan and Ana accepts the best one. Lender B's offers are in [`CCS6BE3H…NDLQPWWF`](https://stellar.expert/explorer/testnet/contract/CCS6BE3HME4SMYKGOSZKYFCQRJ6HBFAHMOQHSPAU3JTOMEMWNDLQPWWF) and lender C's in [`CDZFWFK5…HNL2T4RG`](https://stellar.expert/explorer/testnet/contract/CDZFWFK5QQDSEHSMGIC5JT3CYVADOLLP6FYZTT24G2SGAPQYHNL2T4RG).
 
-The code of both has the SHA-256 hash `f58ddca298527eab5050c1dcaf524541d4614d07544674198289dd3f2d9c0f6b`. It is the file that [this CI run](https://github.com/eduruizhipolito/mudi-loans/actions/runs/52449744306) built from the source.
+The code of both has the SHA-256 hash `f58ddca298527eab5050c1dcaf524541d4614d07544674198289dd3f2d9c0f6b`. It is the `offers.wasm` from [the same CI run](https://github.com/eduruizhipolito/mudi-loans/actions/runs/52457048678).
 
 | Step | Result | Transaction |
 |---|---|---|
