@@ -10,7 +10,7 @@ Ana owes 5,000 at 40% a year and finds a lender at 25%. She may repay early, but
 
 ## Try it
 
-- **[Open the demo](https://eduruizhipolito.github.io/mudi-loans/)**. You play Ana and both lenders with throwaway testnet accounts. The lenders use smart accounts. No wallet needed.
+- **[Open the demo](https://eduruizhipolito.github.io/mudi-loans/)**. You play Ana and the lenders with throwaway testnet accounts. Two lenders leave offers for Ana's loan, and she accepts the best one alone. No wallet needed.
 - Contract: [`CC4JSJHX…PTFZ6RPC`](https://stellar.expert/explorer/testnet/contract/CC4JSJHX4FAKSGU4PU77N6NK2ELD7D2IZYEP4GKH5NS4DTMJPTFZ6RPC)
 - [A transaction for each step](docs/evidence.md), and the calls the contract refuses
 
@@ -27,7 +27,7 @@ npm ci
 npm run demo
 ```
 
-Open the address it prints. For the same story in the terminal, with a check at every step and a link for every transaction, use `npm run e2e`. It takes a few minutes.
+Open the address it prints. For the same story in the terminal, with a check at every step and a link for every transaction, use `npm run e2e`. `npm run e2e:offers` does the same for open offers. Each takes a few minutes.
 
 To test and build the contract you need the Rust toolchain pinned in `rust-toolchain.toml` and [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30.0.1:
 
@@ -36,9 +36,9 @@ cargo test
 stellar contract build
 ```
 
-On Linux, the hash it prints should match `wasmHash` in `deployments/testnet.json`, which is the code on testnet. Other systems may produce a different file.
+On Linux, the hashes it prints should match the ones for Mudi and `offers` in `deployments/testnet.json`, which are the code on testnet. Other systems may produce a different file.
 
-`npm run deploy` puts your own build on testnet and records it in `deployments/testnet.json`.
+`npm run deploy` and `npm run deploy:offers` put your own build on testnet and record it in `deployments/testnet.json`.
 
 ## How it works
 
@@ -61,9 +61,26 @@ Payments to a lender pass through the contract and reach the lender in the same 
 
 Each payment reaches the lender with the loan's number attached, so a lender with many loans can tell what it is for by watching its own account. This uses numbered addresses, which Stellar has for accounts and, [since Protocol 30](https://github.com/stellar/stellar-protocol/blob/master/core/cap-0084.md), for contracts. [We checked both on testnet](docs/evidence.md#each-payment-carries-its-loan-number). Protocol 30 has been [live on mainnet since November 23](https://developers.stellar.org/docs/networks/software-versions). Payments taken with `claim` arrive as one amount, without a number.
 
+### Open offers
+
+The new lender does not have to be there when the borrower decides. It can leave an offer such as "I pay up to 5,500 of this loan and charge 25%, for three days", with the money already set aside. The borrower finds every offer for their loan on the network by its number, compares them and accepts one. [Theirs is the only signature in that transaction](docs/evidence.md#open-offers).
+
+This is a second contract, `offers`. The first one did not change. Each lender has its own copy, which holds only that lender's money and becomes the lender that Mudi sees.
+
+| Function | Who signs | What it does |
+|---|---|---|
+| `publish` | Lender | Offers to take over one loan, and sets aside the highest balance it accepts plus the fee |
+| `accept` | Borrower | Calls `refinance` in Mudi on the offered terms |
+| `cancel` | Lender | Withdraws an offer, expired or not, and returns its money |
+| `withdraw` | Lender | Takes what borrowers have paid and what accepted offers did not use |
+| `claim` | Lender | Takes the payments Mudi kept because this contract could not receive them |
+| `get_offer`, `available`, `lender` | Nobody | Return an offer, what `withdraw` would pay and who the lender is |
+
+The borrower does not have to trust a stranger's copy. Mudi still pays the current lender in full or does nothing, and the borrower's signature covers the exact rate and due date. [ADR 0003](docs/adr/0003-open-offers.md) explains the design and its costs.
+
 ### Lenders with smart accounts
 
-A lender can use a classic Stellar account or a smart account, which is a contract that sets its own rules for signing. In the demo both lenders use [OpenZeppelin's smart account](https://docs.openzeppelin.com/stellar-contracts/accounts/authorization-flow). The key lender B lends with can pay out up to 6,000 a day. Ask it for a second loan that goes over that and [its own account refuses](docs/evidence.md#lenders-with-smart-accounts), not Mudi.
+A lender can use a classic Stellar account or a smart account, which is a contract that sets its own rules for signing. In the demo lenders A and B use [OpenZeppelin's smart account](https://docs.openzeppelin.com/stellar-contracts/accounts/authorization-flow). The key lender B lends with can pay out up to 6,000 a day, and the money it sets aside for offers counts. Ask it for another loan that goes over that and [its own account refuses](docs/evidence.md#lenders-with-smart-accounts), not Mudi.
 
 This needed no change in Mudi's contract. [ADR 0002](docs/adr/0002-smart-accounts-for-lenders.md) explains the rules and what a stolen key could still do.
 
@@ -129,16 +146,20 @@ If the new lender passed the whole fee on through a higher rate, the borrower wo
 | Mudi's fee account | Take the fees it has received or can claim | Change a loan or the fee, or touch money held for a lender |
 | Deployer | Nothing in Mudi. It has no special power | Pause, change or empty the contract |
 
+A copy of `offers` has no key of its own. It obeys the lender's account, and it pays only that account or, when a borrower accepts, Mudi.
+
 The demo creates its keys in the browser and keeps them in memory only.
 
-The contract's tests cover missing signatures, accounts that refuse payments, unauthorized borrowers, insufficient funds, repeated refinances, how the fee splits and overflow. CI runs them on every push, and the deployed code is [the file CI built](docs/evidence.md).
+The contract's tests cover missing signatures, accounts that refuse payments, unauthorized borrowers, insufficient funds, repeated refinances, how the fee splits and overflow. The tests for open offers run against the exact code of Mudi on testnet. CI runs them all on every push, and the deployed code is [the file CI built](docs/evidence.md).
 
 ## Limitations
 
 - **Payments a lender refuses stay in the contract until it claims them.** We checked this on testnet with [an account that really refuses XLM](docs/evidence.md#a-lender-cannot-block-the-exit). A lender that keeps changing its account at the right moment could still delay a payment.
 - **The smart account code is not ours.** It is OpenZeppelin's, version 0.8.0. OpenZeppelin [audited a 0.8.0 release candidate](https://github.com/OpenZeppelin/stellar-contracts/blob/v0.8.0/audits/Stellar%20Contracts%20Library%20v0.8.0%20Audit.pdf). The released version we use includes later changes. Signing with a fingerprint is possible with it, but we have not built that.
 - **The fee can be avoided.** A new lender could lend to the borrower with `open_loan` and trust them to repay the old loan. That takes two steps, and the lender carries the risk in between.
-- **The new lender's signature lasts about five minutes.** We chose a short limit because it approves an exact amount. If interest is added first, it has to sign again. Offers that stay open for days are not built.
+- **An open offer ties up the lender's money** until the borrower accepts, or the lender cancels. Without an offer, the new lender signs the exact amount, that signature lasts about five minutes, and it has to sign again if interest is added first.
+- **A lender can cancel an offer at any time**, even a moment before the borrower accepts. Then nothing moves.
+- **The network keeps events for days, not forever.** Finding offers for older loans in real use would need a service that stores them.
 - **Nobody can spend the test fees.** The key of the fee account on testnet was discarded when we deployed.
 - **Other assets need their own review.** The issuer of an asset such as USDC could freeze the contract's address, which would stop every payment. The demo uses XLM, which has no issuer. [ADR 0001](docs/adr/0001-loan-contract.md#consequences) has the details.
 - It works only for loans opened in Mudi, not for existing debts.
