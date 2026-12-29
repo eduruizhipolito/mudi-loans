@@ -2,6 +2,8 @@
 
 Your right to leave a loan shouldn't depend on the lender who loses when you leave.
 
+Most credit projects help people get a loan. Mudi builds the right to leave into the loan itself: from day one, any lender the borrower chooses can pay it off, with no approval from the current one.
+
 Ana owes 5,000 at 40% a year and finds a lender at 25%. She may repay early, but she depends on her current lender to state the balance, take the payment and confirm the cancellation, and that lender has no incentive to hurry. With Mudi, the balance lives in a Stellar contract. The new lender pays it and takes over in one transaction, and the current lender signs nothing at that point because it accepted the rule when it opened the loan.
 
 **Status:** hackathon prototype. Testnet only, unaudited, not for real money.
