@@ -34,6 +34,8 @@ cargo test
 stellar contract build
 ```
 
+On Linux, the hash it prints should match `wasmHash` in `deployments/testnet.json`, which is the code on testnet. Other systems may produce a different file.
+
 `npm run deploy` puts your own build on testnet and records it in `deployments/testnet.json`.
 
 ## How it works
