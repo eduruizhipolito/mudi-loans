@@ -13,7 +13,6 @@
   color-scheme: light;
   background: #ffffff;
   color: var(--ink);
-  scrollbar-gutter: stable;
   font: 400 16px/1.5 "Onest Variable", "Segoe UI", sans-serif;
 }
 
@@ -72,9 +71,24 @@ header {
 }
 
 .wordmark {
-  font-size: 26px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 28px;
+  line-height: 1;
   font-weight: 800;
   letter-spacing: -0.04em;
+}
+
+/* The cover shows the logo larger than the accounts do. */
+.large .wordmark {
+  gap: 14px;
+  font-size: 44px;
+}
+
+.large img {
+  width: 56px;
+  height: 56px;
 }
 
 /* Stage */
@@ -192,6 +206,10 @@ header {
 .avatar[data-tone="ana"] svg {
   width: 88%;
   align-self: end;
+}
+
+:root:has(.app) {
+  scrollbar-gutter: stable;
 }
 
 /* Top bar */

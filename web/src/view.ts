@@ -55,8 +55,8 @@ export interface Actions {
 
 export function page(story: Story, actions: Actions): TemplateResult {
   return html`
-    <header>
-      <span class="wordmark" translate="no">mudi</span>
+    <header class=${story.started ? "" : "large"}>
+      <span class="wordmark" translate="no"><img src="./icon.svg" alt="" width="36" height="36" />mudi</span>
       ${story.started ? switcher(story) : nothing}
       <span class="quiet">Stellar testnet. Test units, not real money.</span>
     </header>
